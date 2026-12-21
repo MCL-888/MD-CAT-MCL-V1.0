@@ -1,0 +1,80 @@
+import type {PartEntry, PlatePin} from '../types/catalog';
+import {isQtyActive, normalizePartCode, stripLeadingZeros} from './searchLogic';
+
+export const PIN_PALETTE = [
+  '#DC2626', // rojo intenso
+  '#0B5ED7', // azul primario
+  '#16A34A', // verde esmeralda
+  '#D97706', // ámbar
+  '#6D28D9', // morado
+  '#0096C7', // cian
+] as const;
+
+export function getPinColor(index: number): string {
+  return PIN_PALETTE[Math.abs(index) % PIN_PALETTE.length];
+}
+
+export function clampNormalized(value: number): number {
+  if (!Number.isFinite(value)) return 0.5;
+  return Math.min(0.99, Math.max(0.01, Number(value.toFixed(4))));
+}
+
+export function codesMatch(a: string, b: string): boolean {
+  const na = normalizePartCode(a);
+  const nb = normalizePartCode(b);
+  if (!na || !nb) return false;
+  return na === nb || stripLeadingZeros(na) === stripLeadingZeros(nb);
+}
+
+export function toggleSelectedCode(selectedCodes: string[], rawCode: string): string[] {
+  const norm = normalizePartCode(rawCode);
+  if (!norm) return selectedCodes;
+  const idx = selectedCodes.findIndex((c) => codesMatch(c, norm));
+  if (idx >= 0) {
+    return selectedCodes.filter((_, i) => i !== idx);
+  }
+  return [...selectedCodes, norm];
+}
+
+export function findNextUnpinnedCode(
+  selectedCodes: string[],
+  pins: PlatePin[],
+  justPinnedCode?: string,
+): string | null {
+  const pinnedSet = new Set(pins.map((p) => stripLeadingZeros(p.code)));
+  if (justPinnedCode) pinnedSet.add(stripLeadingZeros(justPinnedCode));
+  for (const code of selectedCodes) {
+    if (!pinnedSet.has(stripLeadingZeros(code))) {
+      return code;
+    }
+  }
+  return null;
+}
+
+export function upsertPlatePin(pins: PlatePin[], nextPin: PlatePin): PlatePin[] {
+  const filtered = pins.filter((p) => !codesMatch(p.code, nextPin.code));
+  return [...filtered, nextPin];
+}
+
+export function removePlatePin(pins: PlatePin[], code: string): PlatePin[] {
+  return pins.filter((p) => !codesMatch(p.code, code));
+}
+
+export function formatSelectionSummaryText(
+  catalogName: string,
+  plateNo: string,
+  plateTitleEs: string,
+  parts: PartEntry[],
+): string {
+  const lines = [`${catalogName} · Lámina ${plateNo}: ${plateTitleEs}`];
+  for (const p of parts) {
+    const qtyParts: string[] = [];
+    if (isQtyActive(p.qty.pet)) qtyParts.push(`PET:${p.qty.pet}`);
+    if (isQtyActive(p.qty.cng)) qtyParts.push(`CNG:${p.qty.cng}`);
+    if (isQtyActive(p.qty.lpg)) qtyParts.push(`LPG:${p.qty.lpg}`);
+    const qtyStr = qtyParts.length ? ` [${qtyParts.join(' / ')}]` : '';
+    const figStr = p.figNo ? `#${p.figNo} · ` : '';
+    lines.push(`- ${figStr}${p.code} — ${p.descEs || p.descEn}${qtyStr}`);
+  }
+  return lines.join('\n');
+}

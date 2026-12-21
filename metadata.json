@@ -1,0 +1,8 @@
+{
+  "name": "MD Catálogos · Refacciones MD",
+  "description": "Catálogos técnicos interactivos offline de Refacciones MD: buscador instantáneo, diagramas HD, compatibilidades, reemplazos y kits.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

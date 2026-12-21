@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="22%" r="75%">
+      <stop offset="0%" stop-color="#14325C" />
+      <stop offset="65%" stop-color="#091E3A" />
+      <stop offset="100%" stop-color="#061428" />
+    </radialGradient>
+    <linearGradient id="badgeGrad" x1="10%" y1="5%" x2="90%" y2="95%">
+      <stop offset="0%" stop-color="#0B5ED7" />
+      <stop offset="100%" stop-color="#00B4D8" />
+    </linearGradient>
+    <linearGradient id="hatRed" x1="15%" y1="10%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#F87171" />
+      <stop offset="45%" stop-color="#DC2626" />
+      <stop offset="100%" stop-color="#881337" />
+    </linearGradient>
+    <linearGradient id="hatFold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#B91C1C" />
+      <stop offset="100%" stop-color="#7F1D1D" />
+    </linearGradient>
+    <linearGradient id="furGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="70%" stop-color="#F1F5F9" />
+      <stop offset="100%" stop-color="#CBD5E1" />
+    </linearGradient>
+    <radialGradient id="pomGrad" cx="35%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="65%" stop-color="#F1F5F9" />
+      <stop offset="100%" stop-color="#CBD5E1" />
+    </radialGradient>
+  </defs>
+
+  <!-- Fondo marino navideño -->
+  <rect width="512" height="512" rx="112" fill="url(#bgGlow)" />
+
+  <!-- Destellos sutiles navideños -->
+  <g fill="#E0F2FE" opacity="0.72">
+    <circle cx="72" cy="78" r="4" />
+    <circle cx="436" cy="88" r="5" />
+    <circle cx="456" cy="146" r="3" />
+    <circle cx="62" cy="408" r="3.5" />
+    <circle cx="448" cy="422" r="4" />
+  </g>
+  <path d="M402 52 L406 64 L418 68 L406 72 L402 84 L398 72 L386 68 L398 64 Z" fill="#FDE047" opacity="0.92" />
+  <path d="M96 426 L99 435 L108 438 L99 441 L96 450 L93 441 L84 438 L93 435 Z" fill="#7DD3FC" opacity="0.8" />
+
+  <!-- Emblema MD -->
+  <rect x="86" y="130" width="340" height="320" rx="74" fill="rgba(2,8,20,0.42)" transform="translate(0,10)" />
+  <rect x="86" y="130" width="340" height="320" rx="74" fill="url(#badgeGrad)" stroke="rgba(255,255,255,0.22)" stroke-width="3" />
+
+  <!-- Letras vectoriales MD -->
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M132,356 V224 H160 L189,292 L218,224 H246 V356 H220 V270 L197,324 H181 L158,270 V356 Z M264,224 H316 C356,224 380,248 380,290 C380,332 356,356 316,356 H264 Z M290,248 V332 H314 C340,332 354,316 354,290 C354,264 340,248 314,248 Z" />
+
+  <!-- Gorro navideño sobre la esquina superior izquierda de MD -->
+  <g transform="translate(64, 24) rotate(-14 115 115)">
+    <ellipse cx="106" cy="144" rx="82" ry="13" fill="rgba(2,6,23,0.38)" />
+    <path d="M36 112 C46 48, 92 10, 152 14 C174 16, 186 30, 174 60 C166 80, 166 98, 170 114 Z" fill="url(#hatRed)" />
+    <path d="M56 102 C66 54, 98 24, 144 26 C112 36, 84 66, 74 102 Z" fill="rgba(255,255,255,0.22)" />
+    <path d="M144 22 C178 18, 212 36, 224 72 C208 78, 190 72, 174 56 C164 46, 152 32, 144 22 Z" fill="url(#hatFold)" />
+    <circle cx="226" cy="78" r="24" fill="url(#pomGrad)" stroke="rgba(148,163,184,0.45)" stroke-width="2" />
+    <circle cx="218" cy="70" r="7" fill="#FFFFFF" opacity="0.9" />
+    <path d="M242 26 L246 36 L256 40 L246 44 L242 54 L238 44 L228 40 L238 36 Z" fill="#FDE047" />
+    <path d="M20 124 C14 108, 30 96, 52 100 C66 90, 90 90, 106 98 C124 90, 148 92, 162 100 C182 98, 194 112, 186 128 C182 140, 164 146, 142 144 C122 148, 92 148, 70 144 C44 146, 26 140, 20 124 Z" fill="url(#furGrad)" stroke="rgba(148,163,184,0.45)" stroke-width="2" />
+    <path d="M38 110 C64 102, 134 102, 168 110" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" opacity="0.88" />
+  </g>
+</svg>

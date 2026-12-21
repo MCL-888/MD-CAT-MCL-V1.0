@@ -1,0 +1,2614 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar código del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Configurar Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Instalar dependencias y compilar web
+        run: |
+          npm install --legacy-peer-deps
+          npx vite build --base=./
+
+      - name: Instalar Capacitor y crear proyecto Android
+        run: |
+          npm install @capacitor/core@^6.2.0 @capacitor/cli@^6.2.0 @capacitor/android@^6.2.0 --legacy-peer-deps
+          rm -f capacitor.config.json capacitor.config.ts
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.mcl.mdsuite",
+            "appName": "MD SUITE MCL",
+            "webDir": "dist",
+            "android": {
+              "allowMixedContent": false,
+              "webContentsDebuggingEnabled": false
+            }
+          }
+          EOF
+          npx cap add android
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(p, "utf8");
+            if (!xml.includes("com.microsoft.office.outlook")) {
+              xml = xml.replace("<application", "<queries>\n        <package android:name=\"com.microsoft.office.outlook\" />\n        <package android:name=\"com.microsoft.outlooklite\" />\n    </queries>\n\n    <application");
+              fs.writeFileSync(p, xml);
+            }
+          '
+          cat << 'EOF' > android/app/src/main/java/com/mcl/mdsuite/OutlookMailerPlugin.java
+          package com.mcl.mdsuite;
+
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import androidx.core.content.FileProvider;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.File;
+
+          @CapacitorPlugin(name = "OutlookMailer")
+          public class OutlookMailerPlugin extends Plugin {
+              private static final String[] OUTLOOK_PKGS = new String[] {
+                  "com.microsoft.office.outlook",
+                  "com.microsoft.outlooklite"
+              };
+
+              @SuppressWarnings("deprecation")
+              private String findOutlookPackage(PackageManager pm) {
+                  for (String pkg : OUTLOOK_PKGS) {
+                      try {
+                          pm.getPackageInfo(pkg, 0);
+                          return pkg;
+                      } catch (Exception ignored) {}
+                  }
+                  return null;
+              }
+
+              @PluginMethod
+              public void openOutlook(PluginCall call) {
+                  String subject = call.getString("subject", "");
+                  String plainBody = call.getString("plainBody", "");
+                  String htmlBody = call.getString("htmlBody", "");
+                  String clipboardPlain = call.getString("clipboardPlain", plainBody);
+                  String clipboardHtml = call.getString("clipboardHtml", htmlBody);
+                  String fileUri = call.getString("fileUri", "");
+                  boolean preferHtmlIntent = Boolean.TRUE.equals(call.getBoolean("preferHtmlIntent", false));
+
+                  boolean copiedClipboard = false;
+                  try {
+                      ClipboardManager clipboard = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                      if (clipboard != null) {
+                          ClipData clip = (clipboardHtml != null && !clipboardHtml.isEmpty())
+                              ? ClipData.newHtmlText("Tabla Cobranza", clipboardPlain, clipboardHtml)
+                              : ClipData.newPlainText("Tabla Cobranza", clipboardPlain);
+                          clipboard.setPrimaryClip(clip);
+                          copiedClipboard = true;
+                      }
+                  } catch (Exception ignored) {}
+
+                  PackageManager pm = getContext().getPackageManager();
+                  String outlookPkg = findOutlookPackage(pm);
+                  if (outlookPkg == null) {
+                      JSObject res = new JSObject();
+                      res.put("opened", false);
+                      res.put("installed", false);
+                      res.put("copiedClipboard", copiedClipboard);
+                      call.resolve(res);
+                      return;
+                  }
+
+                  try {
+                      if (fileUri != null && fileUri.startsWith("file:")) {
+                          Uri parsedFileUri = Uri.parse(fileUri);
+                          String rawPath = parsedFileUri != null ? parsedFileUri.getPath() : null;
+                          if (rawPath != null && !rawPath.isEmpty()) {
+                              File f = new File(rawPath);
+                              String canonicalTarget = f.getCanonicalPath();
+                              String canonicalCache = getContext().getCacheDir().getCanonicalPath();
+                              String canonicalFiles = getContext().getFilesDir().getCanonicalPath();
+                              boolean inAllowedDir = canonicalTarget.startsWith(canonicalCache + File.separator)
+                                  || canonicalTarget.startsWith(canonicalFiles + File.separator);
+                              if (inAllowedDir && f.isFile()) {
+                                  Uri contentUri = FileProvider.getUriForFile(
+                                      getContext(),
+                                      getContext().getPackageName() + ".fileprovider",
+                                      f
+                                  );
+                                  Intent attIntent = new Intent(Intent.ACTION_SEND);
+                                  attIntent.setType("image/png");
+                                  attIntent.setPackage(outlookPkg);
+                                  attIntent.putExtra(Intent.EXTRA_SUBJECT, subject);
+                                  attIntent.putExtra(Intent.EXTRA_TEXT, plainBody);
+                                  attIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                                  attIntent.setClipData(ClipData.newRawUri("", contentUri));
+                                  attIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  getContext().startActivity(attIntent);
+
+                                  JSObject res = new JSObject();
+                                  res.put("opened", true);
+                                  res.put("installed", true);
+                                  res.put("mode", "attachment");
+                                  res.put("copiedClipboard", copiedClipboard);
+                                  call.resolve(res);
+                                  return;
+                              }
+                          }
+                      }
+
+                      if (preferHtmlIntent && htmlBody != null && !htmlBody.isEmpty()) {
+                          Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                          sendIntent.setType("text/html");
+                          sendIntent.setPackage(outlookPkg);
+                          sendIntent.putExtra(Intent.EXTRA_SUBJECT, subject);
+                          sendIntent.putExtra(Intent.EXTRA_TEXT, plainBody);
+                          sendIntent.putExtra(Intent.EXTRA_HTML_TEXT, htmlBody);
+                          sendIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                          if (sendIntent.resolveActivity(pm) != null) {
+                              getContext().startActivity(sendIntent);
+                              JSObject res = new JSObject();
+                              res.put("opened", true);
+                              res.put("installed", true);
+                              res.put("mode", "html");
+                              res.put("copiedClipboard", copiedClipboard);
+                              call.resolve(res);
+                              return;
+                          }
+                      }
+
+                      String mailtoStr = "mailto:?subject=" + Uri.encode(subject) + "&body=" + Uri.encode(plainBody);
+                      Intent mailtoIntent = new Intent(Intent.ACTION_SENDTO, Uri.parse(mailtoStr));
+                      mailtoIntent.setPackage(outlookPkg);
+                      mailtoIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+                      if (mailtoIntent.resolveActivity(pm) != null) {
+                          getContext().startActivity(mailtoIntent);
+                          JSObject res = new JSObject();
+                          res.put("opened", true);
+                          res.put("installed", true);
+                          res.put("mode", "mailto");
+                          res.put("copiedClipboard", copiedClipboard);
+                          call.resolve(res);
+                          return;
+                      }
+
+                      String schemeStr = "ms-outlook://emails/new?subject=" + Uri.encode(subject) + "&body=" + Uri.encode(plainBody);
+                      Intent schemeIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(schemeStr));
+                      schemeIntent.setPackage(outlookPkg);
+                      schemeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      if (schemeIntent.resolveActivity(pm) != null) {
+                          getContext().startActivity(schemeIntent);
+                          JSObject res = new JSObject();
+                          res.put("opened", true);
+                          res.put("installed", true);
+                          res.put("mode", "scheme");
+                          res.put("copiedClipboard", copiedClipboard);
+                          call.resolve(res);
+                          return;
+                      }
+
+                      Intent fallbackSend = new Intent(Intent.ACTION_SEND);
+                      fallbackSend.setType("text/plain");
+                      fallbackSend.setPackage(outlookPkg);
+                      fallbackSend.putExtra(Intent.EXTRA_SUBJECT, subject);
+                      fallbackSend.putExtra(Intent.EXTRA_TEXT, plainBody);
+                      fallbackSend.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(fallbackSend);
+
+                      JSObject res = new JSObject();
+                      res.put("opened", true);
+                      res.put("installed", true);
+                      res.put("mode", "plain");
+                      res.put("copiedClipboard", copiedClipboard);
+                      call.resolve(res);
+                  } catch (Exception ex) {
+                      call.reject("No se pudo abrir Outlook: " + ex.getLocalizedMessage());
+                  }
+              }
+          }
+          EOF
+          cat << 'EOF' > android/app/src/main/java/com/mcl/mdsuite/WidgetBridgePlugin.java
+          package com.mcl.mdsuite;
+
+          import android.appwidget.AppWidgetManager;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import com.getcapacitor.JSArray;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+
+          @CapacitorPlugin(name = "WidgetBridge")
+          public class WidgetBridgePlugin extends Plugin {
+              public static final String PREFS_NAME = "md_suite_widget_prefs";
+              private static volatile String pendingTab = "";
+              private static volatile String pendingSub = "";
+              private static volatile String pendingQuery = "";
+
+              public static void setPendingTab(String tab) {
+                  setPendingAction(tab, "", "");
+              }
+
+              public static void setPendingAction(String tab, String sub, String query) {
+                  if (tab != null && !tab.trim().isEmpty()) {
+                      pendingTab = tab.trim().toLowerCase();
+                      pendingSub = sub != null ? sub.trim().toUpperCase() : "";
+                      pendingQuery = query != null ? query.trim().toUpperCase() : "";
+                  }
+              }
+
+              @PluginMethod
+              public void updateVentasWidget(PluginCall call) {
+                  Context ctx = getContext();
+                  String facturado = call.getString("facturado", "$0");
+                  String objetivo = call.getString("objetivo", "$0");
+                  Integer avanceObj = call.getInt("avancePct", 0);
+                  int avancePct = avanceObj != null ? avanceObj : 0;
+                  String reportDate = call.getString("reportDate", "Sin corte");
+
+                  SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                  prefs.edit()
+                      .putString("facturado", facturado)
+                      .putString("objetivo", objetivo)
+                      .putInt("avancePct", Math.max(0, Math.min(999, avancePct)))
+                      .putString("reportDate", reportDate)
+                      .apply();
+
+                  AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
+                  ComponentName cn = new ComponentName(ctx, MdSuiteWidgetProvider.class);
+                  int[] ids = mgr.getAppWidgetIds(cn);
+                  if (ids != null && ids.length > 0) {
+                      Intent updateIntent = new Intent(ctx, MdSuiteWidgetProvider.class);
+                      updateIntent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
+                      updateIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
+                      ctx.sendBroadcast(updateIntent);
+                  }
+
+                  JSObject res = new JSObject();
+                  res.put("updated", true);
+                  call.resolve(res);
+              }
+
+              @PluginMethod
+              public void syncExpressInventory(PluginCall call) {
+                  Context ctx = getContext();
+                  JSArray items = call.getArray("items");
+                  String updatedStamp = call.getString("updatedStamp", "Sin catálogo");
+                  int count = items != null ? items.length() : 0;
+
+                  ExpressInventoryHelper.saveInventory(ctx, items != null ? items.toString() : "[]", updatedStamp);
+                  MdSuiteExpressWidgetProvider.updateAllWidgets(ctx);
+
+                  JSObject res = new JSObject();
+                  res.put("synced", true);
+                  res.put("count", count);
+                  call.resolve(res);
+              }
+
+              @PluginMethod
+              public void consumePendingAction(PluginCall call) {
+                  String tab = pendingTab;
+                  String sub = pendingSub;
+                  String query = pendingQuery;
+                  pendingTab = "";
+                  pendingSub = "";
+                  pendingQuery = "";
+                  JSObject res = new JSObject();
+                  res.put("tab", tab != null ? tab : "");
+                  res.put("sub", sub != null ? sub : "");
+                  res.put("query", query != null ? query : "");
+                  call.resolve(res);
+              }
+          }
+          EOF
+
+          cat << 'EOF' > android/app/src/main/java/com/mcl/mdsuite/ExpressInventoryHelper.java
+          package com.mcl.mdsuite;
+
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import java.io.ByteArrayOutputStream;
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.FileOutputStream;
+          import java.nio.charset.StandardCharsets;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.List;
+          import java.util.Locale;
+          import org.json.JSONArray;
+
+          public class ExpressInventoryHelper {
+              private static final String INV_FILE = "express_inventory.json";
+              public static final String KEY_EXP_QUERY = "expLastQuery";
+              public static final String KEY_EXP_STAMP = "expUpdatedStamp";
+              private static final Object CACHE_LOCK = new Object();
+              private static List<Item> cachedInventory = null;
+              private static long cachedLastMod = -1L;
+              private static long cachedLength = -1L;
+
+              public static class Item {
+                  public final String code;
+                  public final String normCode;
+                  public final String description;
+                  public final int available;
+
+                  public Item(String code, String description, int available) {
+                      this.code = code != null ? code.trim() : "";
+                      this.normCode = this.code.toUpperCase(Locale.ROOT);
+                      this.description = description != null ? description.trim() : "";
+                      this.available = available;
+                  }
+              }
+
+              public static class Availability {
+                  public final String docBadge;
+                  public final String shareStatus;
+                  public final String tone;
+
+                  public Availability(String docBadge, String shareStatus, String tone) {
+                      this.docBadge = docBadge;
+                      this.shareStatus = shareStatus;
+                      this.tone = tone;
+                  }
+              }
+
+              public static class SearchResult {
+                  public final String normalizedQuery;
+                  public final boolean found;
+                  public final Item item;
+                  public final Availability availability;
+                  public final List<Item> extraCodes;
+
+                  public SearchResult(String q, boolean found, Item item, Availability av, List<Item> extra) {
+                      this.normalizedQuery = q;
+                      this.found = found;
+                      this.item = item;
+                      this.availability = av;
+                      this.extraCodes = extra;
+                  }
+              }
+
+              public static void saveInventory(Context ctx, String itemsJson, String updatedStamp) {
+                  synchronized (CACHE_LOCK) {
+                      cachedInventory = null;
+                      cachedLastMod = -1L;
+                      cachedLength = -1L;
+                      try {
+                          File f = new File(ctx.getFilesDir(), INV_FILE);
+                          try (FileOutputStream fos = new FileOutputStream(f)) {
+                              fos.write((itemsJson != null ? itemsJson : "[]").getBytes(StandardCharsets.UTF_8));
+                          }
+                      } catch (Exception ignored) {}
+                  }
+                  SharedPreferences prefs = ctx.getSharedPreferences(WidgetBridgePlugin.PREFS_NAME, Context.MODE_PRIVATE);
+                  prefs.edit().putString(KEY_EXP_STAMP, updatedStamp != null ? updatedStamp : "Sin catálogo").apply();
+              }
+
+              public static String getUpdatedStamp(Context ctx) {
+                  SharedPreferences prefs = ctx.getSharedPreferences(WidgetBridgePlugin.PREFS_NAME, Context.MODE_PRIVATE);
+                  return prefs.getString(KEY_EXP_STAMP, "Sin catálogo");
+              }
+
+              public static String getLastQuery(Context ctx) {
+                  SharedPreferences prefs = ctx.getSharedPreferences(WidgetBridgePlugin.PREFS_NAME, Context.MODE_PRIVATE);
+                  return prefs.getString(KEY_EXP_QUERY, "");
+              }
+
+              public static void setLastQuery(Context ctx, String query) {
+                  String clean = normalizeQuery(query);
+                  SharedPreferences prefs = ctx.getSharedPreferences(WidgetBridgePlugin.PREFS_NAME, Context.MODE_PRIVATE);
+                  prefs.edit().putString(KEY_EXP_QUERY, clean).apply();
+              }
+
+              public static String normalizeQuery(String raw) {
+                  if (raw == null) return "";
+                  return raw.trim().toUpperCase(Locale.ROOT).replaceAll("\\s+", "");
+              }
+
+              public static List<Item> loadInventory(Context ctx) {
+                  File f = new File(ctx.getFilesDir(), INV_FILE);
+                  if (!f.exists()) return Collections.emptyList();
+                  synchronized (CACHE_LOCK) {
+                      long lm = f.lastModified();
+                      long len = f.length();
+                      if (cachedInventory != null && lm == cachedLastMod && len == cachedLength) {
+                          return cachedInventory;
+                      }
+                      try (FileInputStream fis = new FileInputStream(f)) {
+                          ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                          byte[] buf = new byte[8192];
+                          int n;
+                          while ((n = fis.read(buf)) > 0) {
+                              bos.write(buf, 0, n);
+                          }
+                          String raw = bos.toString("UTF-8");
+                          JSONArray arr = new JSONArray(raw);
+                          List<Item> out = new ArrayList<>(arr.length());
+                          for (int i = 0; i < arr.length(); i++) {
+                              JSONArray row = arr.optJSONArray(i);
+                              if (row == null) continue;
+                              String code = row.optString(0, "").trim();
+                              if (code.isEmpty()) continue;
+                              String desc = row.optString(1, "");
+                              int avail = row.optInt(2, 0);
+                              out.add(new Item(code, desc, avail));
+                          }
+                          List<Item> immutable = Collections.unmodifiableList(out);
+                          cachedInventory = immutable;
+                          cachedLastMod = lm;
+                          cachedLength = len;
+                          return immutable;
+                      } catch (Exception e) {
+                          return Collections.emptyList();
+                      }
+                  }
+              }
+
+              public static Availability getAvailability(int qty) {
+                  if (qty <= 0) {
+                      return new Availability("NO DISPONIBLE", "NO DISPONIBLE POR EL MOMENTO", "red");
+                  }
+                  if (qty == 1) {
+                      return new Availability("DISP. LIMITADA", "DISPONIBILIDAD LIMITADA", "orange");
+                  }
+                  if (qty <= 10) {
+                      return new Availability("DISP. LIMITADA", "DISPONIBILIDAD LIMITADA", "amber");
+                  }
+                  return new Availability("DISPONIBLE", "DISPONIBLE", "green");
+              }
+
+              public static SearchResult search(List<Item> inventory, String rawQuery) {
+                  String qRaw = normalizeQuery(rawQuery);
+                  if (qRaw.isEmpty()) {
+                      return new SearchResult("", false, null, null, Collections.emptyList());
+                  }
+                  Item exact = null;
+                  for (Item it : inventory) {
+                      if (it.normCode.equals(qRaw)) {
+                          exact = it;
+                          break;
+                      }
+                  }
+                  if (exact != null) {
+                      return new SearchResult(qRaw, true, exact, getAvailability(exact.available), Collections.emptyList());
+                  }
+                  List<Item> prefix = new ArrayList<>();
+                  for (Item it : inventory) {
+                      if (it.normCode.startsWith(qRaw)) {
+                          prefix.add(it);
+                      }
+                  }
+                  List<Item> candidates = prefix;
+                  if (candidates.isEmpty()) {
+                      List<Item> sub = new ArrayList<>();
+                      for (Item it : inventory) {
+                          if (it.normCode.contains(qRaw)) {
+                              sub.add(it);
+                          }
+                      }
+                      candidates = sub;
+                  }
+                  if (candidates.isEmpty()) {
+                      return new SearchResult(
+                          qRaw,
+                          false,
+                          null,
+                          new Availability("NO LOCALIZADO", "No se encontró ningún código coincidente en el inventario actual.", "red"),
+                          Collections.emptyList()
+                      );
+                  }
+                  Item first = candidates.get(0);
+                  List<Item> extra = candidates.size() > 1
+                      ? candidates.subList(1, Math.min(6, candidates.size()))
+                      : Collections.emptyList();
+                  return new SearchResult(qRaw, true, first, getAvailability(first.available), extra);
+              }
+
+              public static String buildShareText(SearchResult res) {
+                  if (res == null || !res.found || res.item == null || res.availability == null) return "";
+                  return "*Consulta Express · Refacciones MD*\n"
+                      + "Código: *" + res.item.code + "*\n"
+                      + "Descripción: " + res.item.description + "\n"
+                      + "Estatus: *" + res.availability.shareStatus + "*";
+              }
+          }
+          EOF
+
+          cat << 'EOF' > android/app/src/main/java/com/mcl/mdsuite/MdSuiteWidgetProvider.java
+          package com.mcl.mdsuite;
+
+          import android.app.PendingIntent;
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.os.Build;
+          import android.widget.RemoteViews;
+          import android.widget.Toast;
+
+          public class MdSuiteWidgetProvider extends AppWidgetProvider {
+              public static final String ACTION_REFRESH_WIDGET = "com.mcl.mdsuite.ACTION_REFRESH_WIDGET";
+
+              @Override
+              public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+                  for (int appWidgetId : appWidgetIds) {
+                      updateSingleWidget(context, appWidgetManager, appWidgetId);
+                  }
+              }
+
+              @Override
+              public void onReceive(Context context, Intent intent) {
+                  super.onReceive(context, intent);
+                  if (intent != null && ACTION_REFRESH_WIDGET.equals(intent.getAction())) {
+                      AppWidgetManager mgr = AppWidgetManager.getInstance(context);
+                      int[] ids = mgr.getAppWidgetIds(new ComponentName(context, MdSuiteWidgetProvider.class));
+                      if (ids != null && ids.length > 0) {
+                          onUpdate(context, mgr, ids);
+                      }
+                      SharedPreferences prefs = context.getSharedPreferences(WidgetBridgePlugin.PREFS_NAME, Context.MODE_PRIVATE);
+                      String repDate = prefs.getString("reportDate", "Sin corte");
+                      Toast.makeText(context, "MD SUITE · Corte: " + repDate, Toast.LENGTH_SHORT).show();
+                  }
+              }
+
+              private static PendingIntent buildTabPendingIntent(Context context, String tab, int reqCode) {
+                  Intent launch = new Intent(context, MainActivity.class);
+                  launch.setAction("com.mcl.mdsuite.OPEN_TAB_" + tab.toUpperCase());
+                  launch.putExtra("openTab", tab);
+                  launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                  int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                      flags |= PendingIntent.FLAG_IMMUTABLE;
+                  }
+                  return PendingIntent.getActivity(context, reqCode, launch, flags);
+              }
+
+              private static PendingIntent buildRefreshPendingIntent(Context context) {
+                  Intent refresh = new Intent(context, MdSuiteWidgetProvider.class);
+                  refresh.setAction(ACTION_REFRESH_WIDGET);
+                  int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                      flags |= PendingIntent.FLAG_IMMUTABLE;
+                  }
+                  return PendingIntent.getBroadcast(context, 900, refresh, flags);
+              }
+
+              public static void updateSingleWidget(Context context, AppWidgetManager mgr, int appWidgetId) {
+                  SharedPreferences prefs = context.getSharedPreferences(WidgetBridgePlugin.PREFS_NAME, Context.MODE_PRIVATE);
+                  String facturado = prefs.getString("facturado", "$0");
+                  String objetivo = prefs.getString("objetivo", "$0");
+                  int avancePct = prefs.getInt("avancePct", 0);
+                  String reportDate = prefs.getString("reportDate", "Sin corte");
+
+                  RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.md_suite_widget);
+                  views.setTextViewText(R.id.widget_val_facturado, facturado);
+                  views.setTextViewText(R.id.widget_val_objetivo, objetivo);
+                  views.setTextViewText(R.id.widget_val_avance, avancePct + "%");
+                  views.setProgressBar(R.id.widget_avance_bar, 100, Math.max(0, Math.min(100, avancePct)), false);
+                  views.setTextViewText(R.id.widget_report_date, reportDate);
+
+                  views.setOnClickPendingIntent(R.id.widget_header_area, buildTabPendingIntent(context, "ventas", 101));
+                  views.setOnClickPendingIntent(R.id.widget_kpi_area, buildTabPendingIntent(context, "ventas", 102));
+                  views.setOnClickPendingIntent(R.id.widget_btn_refresh, buildRefreshPendingIntent(context));
+
+                  views.setOnClickPendingIntent(R.id.widget_btn_existencias, buildTabPendingIntent(context, "existencias", 201));
+                  views.setOnClickPendingIntent(R.id.widget_btn_cobranza, buildTabPendingIntent(context, "cobranza", 202));
+                  views.setOnClickPendingIntent(R.id.widget_btn_envios, buildTabPendingIntent(context, "envios", 203));
+                  views.setOnClickPendingIntent(R.id.widget_btn_clientes, buildTabPendingIntent(context, "clientes", 204));
+                  views.setOnClickPendingIntent(R.id.widget_btn_cargas, buildTabPendingIntent(context, "cargas", 205));
+
+                  mgr.updateAppWidget(appWidgetId, views);
+              }
+          }
+          EOF
+
+          mkdir -p android/app/src/main/res/drawable android/app/src/main/res/layout android/app/src/main/res/xml
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_bg_card.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#FFFFFF" />
+              <corners android:radius="20dp" />
+              <stroke android:width="1.5dp" android:color="#BFDBFE" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_header_grad.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <gradient
+                  android:angle="0"
+                  android:startColor="#091E3A"
+                  android:centerColor="#102E56"
+                  android:endColor="#0B5ED7" />
+              <corners android:radius="14dp" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_date_pill.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#06B6D4" />
+              <corners android:radius="12dp" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_refresh_btn.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#BAE6FD" />
+              <corners android:radius="10dp" />
+              <stroke android:width="1dp" android:color="#38BDF8" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_kpi_blue.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item>
+                  <shape android:shape="rectangle">
+                      <solid android:color="#0B5ED7" />
+                      <corners android:radius="12dp" />
+                  </shape>
+              </item>
+              <item android:top="4dp">
+                  <shape android:shape="rectangle">
+                      <solid android:color="#EFF6FF" />
+                      <corners android:bottomLeftRadius="12dp" android:bottomRightRadius="12dp" android:topLeftRadius="4dp" android:topRightRadius="4dp" />
+                      <stroke android:width="1dp" android:color="#DBEAFE" />
+                  </shape>
+              </item>
+          </layer-list>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_kpi_cyan.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item>
+                  <shape android:shape="rectangle">
+                      <solid android:color="#0096C7" />
+                      <corners android:radius="12dp" />
+                  </shape>
+              </item>
+              <item android:top="4dp">
+                  <shape android:shape="rectangle">
+                      <solid android:color="#E0F2FE" />
+                      <corners android:bottomLeftRadius="12dp" android:bottomRightRadius="12dp" android:topLeftRadius="4dp" android:topRightRadius="4dp" />
+                      <stroke android:width="1dp" android:color="#BAE6FD" />
+                  </shape>
+              </item>
+          </layer-list>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_kpi_green.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item>
+                  <shape android:shape="rectangle">
+                      <solid android:color="#16A34A" />
+                      <corners android:radius="12dp" />
+                  </shape>
+              </item>
+              <item android:top="4dp">
+                  <shape android:shape="rectangle">
+                      <solid android:color="#DCFCE7" />
+                      <corners android:bottomLeftRadius="12dp" android:bottomRightRadius="12dp" android:topLeftRadius="4dp" android:topRightRadius="4dp" />
+                      <stroke android:width="1dp" android:color="#BBF7D0" />
+                  </shape>
+              </item>
+          </layer-list>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_progress_drawable.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item android:id="@android:id/background">
+                  <shape android:shape="rectangle">
+                      <solid android:color="#BBF7D0" />
+                      <corners android:radius="4dp" />
+                  </shape>
+              </item>
+              <item android:id="@android:id/progress">
+                  <clip>
+                      <shape android:shape="rectangle">
+                          <solid android:color="#16A34A" />
+                          <corners android:radius="4dp" />
+                      </shape>
+                  </clip>
+              </item>
+          </layer-list>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_act_existencias.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#EFF6FF" />
+              <corners android:radius="12dp" />
+              <stroke android:width="1dp" android:color="#93C5FD" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_act_cobranza.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#EDE9FE" />
+              <corners android:radius="12dp" />
+              <stroke android:width="1dp" android:color="#C4B5FD" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_act_envios.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#E0F2FE" />
+              <corners android:radius="12dp" />
+              <stroke android:width="1dp" android:color="#7DD3FC" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_act_clientes.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#DCFCE7" />
+              <corners android:radius="12dp" />
+              <stroke android:width="1dp" android:color="#86EFAC" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_act_cargas.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#FEF3C7" />
+              <corners android:radius="12dp" />
+              <stroke android:width="1dp" android:color="#FCD34D" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/ic_widget_refresh.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#091E3A"
+                  android:pathData="M17.65,6.35A7.958,7.958 0,0 0,12 4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08A5.99,5.99 0,0 1,12 18c-3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/ic_widget_search.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#0B5ED7"
+                  android:pathData="M15.5,14h-0.79l-0.28,-0.27A6.471,6.471 0,0 0,16 9.5A6.5,6.5 0,1 0,9.5 16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5S14,7.01 14,9.5S11.99,14 9.5,14z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/ic_widget_receipt.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#6D28D9"
+                  android:pathData="M18,17H6v-2h12v2zM18,13H6v-2h12v2zM18,9H6V7h12v2zM3,22l1.5,-1.5L6,22l1.5,-1.5L9,22l1.5,-1.5L12,22l1.5,-1.5L15,22l1.5,-1.5L18,22l1.5,-1.5L21,22V2l-1.5,1.5L18,2l-1.5,1.5L15,2l-1.5,1.5L12,2l-1.5,1.5L9,2L7.5,3.5L6,2L4.5,3.5L3,2v20z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/ic_widget_truck.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#0096C7"
+                  android:pathData="M20,8h-3V4H3C1.9,4 1,4.9 1,6v11h2c0,1.66 1.34,3 3,3s3,-1.34 3,-3h6c0,1.66 1.34,3 3,3s3,-1.34 3,-3h2v-5L20,8zM6,18.5c-0.83,0 -1.5,-0.67 -1.5,-1.5s0.67,-1.5 1.5,-1.5s1.5,0.67 1.5,1.5S6.83,18.5 6,18.5zM19.5,9.5l1.96,2.5H17V9.5H19.5zM18,18.5c-0.83,0 -1.5,-0.67 -1.5,-1.5s0.67,-1.5 1.5,-1.5s1.5,0.67 1.5,1.5S18.83,18.5 18,18.5z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/ic_widget_clients.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#16A34A"
+                  android:pathData="M16,11c1.66,0 2.99,-1.34 2.99,-3S17.66,5 16,5c-1.66,0 -3,1.34 -3,3s1.34,3 3,3zM8,11c1.66,0 2.99,-1.34 2.99,-3S9.66,5 8,5C6.34,5 5,6.34 5,8s1.34,3 3,3zM8,13c-2.33,0 -7,1.17 -7,3.5V19h14v-2.5c0,-2.33 -4.67,-3.5 -7,-3.5zM16,13c-0.29,0 -0.62,0.02 -0.97,0.05c1.16,0.84 1.97,1.97 1.97,3.45V19h6v-2.5c0,-2.33 -4.67,-3.5 -7,-3.5z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/ic_widget_cloud.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#D97706"
+                  android:pathData="M19.35,10.04A7.49,7.49 0,0 0,12 4C9.11,4 6.6,5.64 5.35,8.04A5.994,5.994 0,0 0,0 14c0,3.31 2.69,6 6,6h13c2.76,0 5,-2.24 5,-5c0,-2.64 -2.05,-4.78 -4.65,-4.96zM14,13v4h-4v-4H7l5,-5l5,5h-3z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/java/com/mcl/mdsuite/MdSuiteExpressWidgetProvider.java
+          package com.mcl.mdsuite;
+
+          import android.app.PendingIntent;
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.os.Build;
+          import android.view.View;
+          import android.widget.RemoteViews;
+          import java.util.List;
+
+          public class MdSuiteExpressWidgetProvider extends AppWidgetProvider {
+              public static final String ACTION_CLEAR_EXPRESS = "com.mcl.mdsuite.ACTION_CLEAR_EXPRESS";
+
+              @Override
+              public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+                  List<ExpressInventoryHelper.Item> inv = ExpressInventoryHelper.loadInventory(context);
+                  for (int appWidgetId : appWidgetIds) {
+                      updateSingleWidget(context, appWidgetManager, appWidgetId, inv);
+                  }
+              }
+
+              @Override
+              public void onReceive(Context context, Intent intent) {
+                  super.onReceive(context, intent);
+                  if (intent != null && ACTION_CLEAR_EXPRESS.equals(intent.getAction())) {
+                      ExpressInventoryHelper.setLastQuery(context, "");
+                      updateAllWidgets(context);
+                  }
+              }
+
+              public static void updateAllWidgets(Context context) {
+                  AppWidgetManager mgr = AppWidgetManager.getInstance(context);
+                  ComponentName cn = new ComponentName(context, MdSuiteExpressWidgetProvider.class);
+                  int[] ids = mgr.getAppWidgetIds(cn);
+                  if (ids != null && ids.length > 0) {
+                      List<ExpressInventoryHelper.Item> inv = ExpressInventoryHelper.loadInventory(context);
+                      for (int id : ids) {
+                          updateSingleWidget(context, mgr, id, inv);
+                      }
+                  }
+              }
+
+              private static int pendingFlags() {
+                  int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                      flags |= PendingIntent.FLAG_IMMUTABLE;
+                  }
+                  return flags;
+              }
+
+              private static PendingIntent buildOpenExpressTabIntent(Context context, String query) {
+                  Intent launch = new Intent(context, MainActivity.class);
+                  launch.setAction("com.mcl.mdsuite.EXP_OPEN_APP");
+                  launch.putExtra("openTab", "existencias");
+                  launch.putExtra("openSub", "EXPRESS");
+                  if (query != null && !query.isEmpty()) {
+                      launch.putExtra("expressQuery", query);
+                  }
+                  launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                  return PendingIntent.getActivity(context, 301, launch, pendingFlags());
+              }
+
+              private static PendingIntent buildExpressPopupIntent(Context context, String mode, int reqCode) {
+                  Intent act = new Intent(context, ExpressSearchActivity.class);
+                  act.setAction("com.mcl.mdsuite.EXP_MODE_" + mode.toUpperCase());
+                  act.putExtra("mode", mode);
+                  act.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                  return PendingIntent.getActivity(context, reqCode, act, pendingFlags());
+              }
+
+              private static PendingIntent buildClearIntent(Context context) {
+                  Intent clr = new Intent(context, MdSuiteExpressWidgetProvider.class);
+                  clr.setAction(ACTION_CLEAR_EXPRESS);
+                  return PendingIntent.getBroadcast(context, 303, clr, pendingFlags());
+              }
+
+              public static void updateSingleWidget(
+                  Context context,
+                  AppWidgetManager mgr,
+                  int appWidgetId,
+                  List<ExpressInventoryHelper.Item> inventory
+              ) {
+                  String stamp = ExpressInventoryHelper.getUpdatedStamp(context);
+                  String query = ExpressInventoryHelper.getLastQuery(context);
+                  ExpressInventoryHelper.SearchResult res = ExpressInventoryHelper.search(inventory, query);
+
+                  RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.md_suite_express_widget);
+                  views.setTextViewText(R.id.widget_exp_stamp, stamp);
+
+                  views.setOnClickPendingIntent(R.id.widget_exp_header, buildOpenExpressTabIntent(context, query));
+                  views.setOnClickPendingIntent(R.id.widget_exp_open_app, buildOpenExpressTabIntent(context, query));
+                  views.setOnClickPendingIntent(R.id.widget_exp_search_bar, buildExpressPopupIntent(context, "search", 302));
+                  views.setOnClickPendingIntent(R.id.widget_exp_btn_clear, buildClearIntent(context));
+                  views.setOnClickPendingIntent(R.id.widget_exp_result_box, buildExpressPopupIntent(context, "search", 302));
+                  views.setOnClickPendingIntent(R.id.widget_exp_btn_copy, buildExpressPopupIntent(context, "copy", 304));
+                  views.setOnClickPendingIntent(R.id.widget_exp_btn_share, buildExpressPopupIntent(context, "share", 305));
+
+                  if (query.isEmpty()) {
+                      views.setTextViewText(R.id.widget_exp_query_text, "Buscar código (Ej. 01170111)...");
+                      views.setTextColor(R.id.widget_exp_query_text, Color.parseColor("#64748B"));
+                      views.setViewVisibility(R.id.widget_exp_btn_clear, View.GONE);
+
+                      views.setInt(R.id.widget_exp_result_box, "setBackgroundResource", R.drawable.widget_exp_res_idle);
+                      views.setViewVisibility(R.id.widget_exp_idle_msg, View.VISIBLE);
+                      views.setViewVisibility(R.id.widget_exp_result_content, View.GONE);
+                      if (inventory.isEmpty()) {
+                          views.setTextViewText(R.id.widget_exp_idle_msg, "Abre MD SUITE MCL para sincronizar el catálogo de existencias.");
+                      } else {
+                          views.setTextViewText(
+                              R.id.widget_exp_idle_msg,
+                              "Toca el buscador para consultar código, descripción y disponibilidad (" + inventory.size() + " cód.)"
+                          );
+                      }
+                  } else {
+                      views.setTextViewText(R.id.widget_exp_query_text, query);
+                      views.setTextColor(R.id.widget_exp_query_text, Color.parseColor("#0B5ED7"));
+                      views.setViewVisibility(R.id.widget_exp_btn_clear, View.VISIBLE);
+
+                      views.setViewVisibility(R.id.widget_exp_idle_msg, View.GONE);
+                      views.setViewVisibility(R.id.widget_exp_result_content, View.VISIBLE);
+
+                      String tone = res.availability != null ? res.availability.tone : "red";
+                      int boxBg = R.drawable.widget_exp_res_red;
+                      int badgeBg = R.drawable.widget_exp_badge_red;
+                      int badgeColor = Color.parseColor("#B91C1C");
+                      if ("green".equals(tone)) {
+                          boxBg = R.drawable.widget_exp_res_green;
+                          badgeBg = R.drawable.widget_exp_badge_green;
+                          badgeColor = Color.parseColor("#15803D");
+                      } else if ("orange".equals(tone)) {
+                          boxBg = R.drawable.widget_exp_res_orange;
+                          badgeBg = R.drawable.widget_exp_badge_orange;
+                          badgeColor = Color.parseColor("#C2410C");
+                      } else if ("amber".equals(tone)) {
+                          boxBg = R.drawable.widget_exp_res_amber;
+                          badgeBg = R.drawable.widget_exp_badge_amber;
+                          badgeColor = Color.parseColor("#B45309");
+                      }
+                      views.setInt(R.id.widget_exp_result_box, "setBackgroundResource", boxBg);
+                      views.setInt(R.id.widget_exp_res_badge, "setBackgroundResource", badgeBg);
+                      views.setTextColor(R.id.widget_exp_res_badge, badgeColor);
+
+                      if (res.found && res.item != null && res.availability != null) {
+                          views.setTextViewText(R.id.widget_exp_res_code, res.item.code);
+                          views.setTextViewText(R.id.widget_exp_res_badge, res.availability.docBadge);
+                          views.setTextViewText(R.id.widget_exp_res_desc, res.item.description);
+                          views.setTextViewText(R.id.widget_exp_res_status, "Estatus: " + res.availability.shareStatus);
+                          views.setViewVisibility(R.id.widget_exp_btn_copy, View.VISIBLE);
+                          views.setViewVisibility(R.id.widget_exp_btn_share, View.VISIBLE);
+                      } else {
+                          views.setTextViewText(R.id.widget_exp_res_code, res.normalizedQuery);
+                          views.setTextViewText(R.id.widget_exp_res_badge, "NO LOCALIZADO");
+                          views.setTextViewText(
+                              R.id.widget_exp_res_desc,
+                              inventory.isEmpty()
+                                  ? "No hay inventario sincronizado. Abre la app para cargar existencias."
+                                  : "No se encontró ningún código coincidente en el inventario actual."
+                          );
+                          views.setTextViewText(R.id.widget_exp_res_status, "Toca para buscar otro código");
+                          views.setViewVisibility(R.id.widget_exp_btn_copy, View.GONE);
+                          views.setViewVisibility(R.id.widget_exp_btn_share, View.GONE);
+                      }
+                  }
+
+                  mgr.updateAppWidget(appWidgetId, views);
+              }
+          }
+          EOF
+
+          cat << 'EOF' > android/app/src/main/java/com/mcl/mdsuite/ExpressSearchActivity.java
+          package com.mcl.mdsuite;
+
+          import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.text.Editable;
+          import android.text.TextWatcher;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.view.inputmethod.EditorInfo;
+          import android.view.inputmethod.InputMethodManager;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+          import java.util.Collections;
+          import java.util.List;
+
+          public class ExpressSearchActivity extends Activity {
+              private List<ExpressInventoryHelper.Item> inventory = Collections.emptyList();
+              private ExpressInventoryHelper.SearchResult currentResult;
+              private String pendingClipboardText = null;
+              private boolean pendingCopyHandled = false;
+              private final Handler widgetSyncHandler = new Handler(Looper.getMainLooper());
+              private Runnable pendingWidgetSync = null;
+              private String pendingWidgetQuery = "";
+              private boolean widgetSyncDirty = false;
+
+              private View cardRoot;
+              private EditText inputCode;
+              private View btnClear;
+              private TextView stampLabel;
+              private View resultBox;
+              private TextView idleMsg;
+              private View resultContent;
+              private TextView resCode;
+              private TextView resBadge;
+              private TextView resDesc;
+              private TextView resStatus;
+              private View actionsRow;
+              private View extraBox;
+              private LinearLayout extraChipsContainer;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  String mode = getIntent() != null ? getIntent().getStringExtra("mode") : "search";
+                  if (mode == null) mode = "search";
+
+                  inventory = ExpressInventoryHelper.loadInventory(this);
+                  String lastQ = ExpressInventoryHelper.getLastQuery(this);
+
+                  if ("copy".equals(mode)) {
+                      getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+                      setContentView(R.layout.activity_express_search);
+                      View root = findViewById(R.id.exp_modal_backdrop);
+                      View card = findViewById(R.id.exp_modal_card);
+                      if (root != null) root.setBackgroundColor(Color.TRANSPARENT);
+                      if (card != null) card.setVisibility(View.GONE);
+                      ExpressInventoryHelper.SearchResult res = ExpressInventoryHelper.search(inventory, lastQ);
+                      String txt = ExpressInventoryHelper.buildShareText(res);
+                      if (!txt.isEmpty()) {
+                          pendingClipboardText = txt;
+                          tryCopyNow(false);
+                          if (root != null) {
+                              root.postDelayed(() -> tryCopyNow(true), 220);
+                          }
+                      } else {
+                          Toast.makeText(this, "Sin resultado para copiar", Toast.LENGTH_SHORT).show();
+                          finish();
+                          overridePendingTransition(0, 0);
+                      }
+                      return;
+                  }
+
+                  if ("share".equals(mode)) {
+                      getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+                      ExpressInventoryHelper.SearchResult res = ExpressInventoryHelper.search(inventory, lastQ);
+                      String txt = ExpressInventoryHelper.buildShareText(res);
+                      if (!txt.isEmpty() && res != null && res.item != null) {
+                          Intent send = new Intent(Intent.ACTION_SEND);
+                          send.setType("text/plain");
+                          send.putExtra(Intent.EXTRA_SUBJECT, "Consulta Express · " + res.item.code);
+                          send.putExtra(Intent.EXTRA_TEXT, txt);
+                          startActivity(Intent.createChooser(send, "Compartir Consulta Express"));
+                      } else {
+                          Toast.makeText(this, "Sin resultado para compartir", Toast.LENGTH_SHORT).show();
+                      }
+                      finish();
+                      overridePendingTransition(0, 0);
+                      return;
+                  }
+
+                  setContentView(R.layout.activity_express_search);
+
+                  View backdrop = findViewById(R.id.exp_modal_backdrop);
+                  cardRoot = findViewById(R.id.exp_modal_card);
+                  inputCode = findViewById(R.id.exp_modal_input);
+                  btnClear = findViewById(R.id.exp_modal_btn_clear);
+                  stampLabel = findViewById(R.id.exp_modal_stamp);
+                  resultBox = findViewById(R.id.exp_modal_result_box);
+                  idleMsg = findViewById(R.id.exp_modal_idle_msg);
+                  resultContent = findViewById(R.id.exp_modal_result_content);
+                  resCode = findViewById(R.id.exp_modal_res_code);
+                  resBadge = findViewById(R.id.exp_modal_res_badge);
+                  resDesc = findViewById(R.id.exp_modal_res_desc);
+                  resStatus = findViewById(R.id.exp_modal_res_status);
+                  actionsRow = findViewById(R.id.exp_modal_actions_row);
+                  extraBox = findViewById(R.id.exp_modal_extra_box);
+                  extraChipsContainer = findViewById(R.id.exp_modal_extra_chips);
+
+                  stampLabel.setText("Actualización de inventario: " + ExpressInventoryHelper.getUpdatedStamp(this));
+
+                  backdrop.setOnClickListener(v -> closePopup());
+                  cardRoot.setOnClickListener(v -> {});
+                  findViewById(R.id.exp_modal_btn_close).setOnClickListener(v -> closePopup());
+
+                  btnClear.setOnClickListener(v -> {
+                      inputCode.setText("");
+                      inputCode.requestFocus();
+                      updateLiveResult("", true);
+                  });
+
+                  findViewById(R.id.exp_modal_btn_copy).setOnClickListener(v -> {
+                      String txt = ExpressInventoryHelper.buildShareText(currentResult);
+                      if (txt.isEmpty()) return;
+                      ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                      if (cm != null) {
+                          cm.setPrimaryClip(ClipData.newPlainText("Consulta Express", txt));
+                          Toast.makeText(this, "Consulta copiada", Toast.LENGTH_SHORT).show();
+                      }
+                  });
+
+                  findViewById(R.id.exp_modal_btn_share).setOnClickListener(v -> {
+                      String txt = ExpressInventoryHelper.buildShareText(currentResult);
+                      if (txt.isEmpty() || currentResult == null || currentResult.item == null) return;
+                      Intent send = new Intent(Intent.ACTION_SEND);
+                      send.setType("text/plain");
+                      send.putExtra(Intent.EXTRA_SUBJECT, "Consulta Express · " + currentResult.item.code);
+                      send.putExtra(Intent.EXTRA_TEXT, txt);
+                      startActivity(Intent.createChooser(send, "Compartir Consulta Express"));
+                  });
+
+                  findViewById(R.id.exp_modal_btn_open_app).setOnClickListener(v -> {
+                      flushPendingWidgetSync();
+                      Intent launch = new Intent(this, MainActivity.class);
+                      launch.setAction("com.mcl.mdsuite.EXP_OPEN_APP");
+                      launch.putExtra("openTab", "existencias");
+                      launch.putExtra("openSub", "EXPRESS");
+                      String qNow = ExpressInventoryHelper.normalizeQuery(inputCode.getText().toString());
+                      if (!qNow.isEmpty()) launch.putExtra("expressQuery", qNow);
+                      launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                      startActivity(launch);
+                      finish();
+                  });
+
+                  inputCode.setOnEditorActionListener((v, actionId, event) -> {
+                      if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                          InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                          if (imm != null) imm.hideSoftInputFromWindow(inputCode.getWindowToken(), 0);
+                          return true;
+                      }
+                      return false;
+                  });
+
+                  if (!lastQ.isEmpty()) {
+                      inputCode.setText(lastQ);
+                      inputCode.setSelection(lastQ.length());
+                  }
+                  updateLiveResult(lastQ, true);
+
+                  inputCode.addTextChangedListener(new TextWatcher() {
+                      @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                      @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                      @Override
+                      public void afterTextChanged(Editable s) {
+                          updateLiveResult(s != null ? s.toString() : "", false);
+                      }
+                  });
+
+                  inputCode.requestFocus();
+                  inputCode.postDelayed(() -> {
+                      InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                      if (imm != null) imm.showSoftInput(inputCode, InputMethodManager.SHOW_IMPLICIT);
+                  }, 120);
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  flushPendingWidgetSync();
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (pendingWidgetSync != null) {
+                      widgetSyncHandler.removeCallbacks(pendingWidgetSync);
+                  }
+                  super.onDestroy();
+              }
+
+              private void flushPendingWidgetSync() {
+                  if (pendingWidgetSync != null) {
+                      widgetSyncHandler.removeCallbacks(pendingWidgetSync);
+                      pendingWidgetSync = null;
+                  }
+                  if (widgetSyncDirty) {
+                      widgetSyncDirty = false;
+                      ExpressInventoryHelper.setLastQuery(this, pendingWidgetQuery);
+                      MdSuiteExpressWidgetProvider.updateAllWidgets(this);
+                  }
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus && pendingClipboardText != null && !pendingCopyHandled) {
+                      tryCopyNow(false);
+                  }
+              }
+
+              private void tryCopyNow(boolean force) {
+                  if (pendingClipboardText == null || pendingCopyHandled) return;
+                  ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                  if (cm != null && (hasWindowFocus() || force)) {
+                      pendingCopyHandled = true;
+                      cm.setPrimaryClip(ClipData.newPlainText("Consulta Express", pendingClipboardText));
+                      Toast.makeText(this, "Consulta Express copiada", Toast.LENGTH_SHORT).show();
+                      finish();
+                      overridePendingTransition(0, 0);
+                  }
+              }
+
+              private void closePopup() {
+                  flushPendingWidgetSync();
+                  InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                  if (imm != null && inputCode != null) imm.hideSoftInputFromWindow(inputCode.getWindowToken(), 0);
+                  finish();
+                  overridePendingTransition(0, 0);
+              }
+
+              private void updateLiveResult(String raw, boolean immediateSync) {
+                  String qNorm = ExpressInventoryHelper.normalizeQuery(raw);
+                  currentResult = ExpressInventoryHelper.search(inventory, qNorm);
+                  pendingWidgetQuery = qNorm;
+                  if (immediateSync) {
+                      widgetSyncDirty = false;
+                      if (pendingWidgetSync != null) {
+                          widgetSyncHandler.removeCallbacks(pendingWidgetSync);
+                          pendingWidgetSync = null;
+                      }
+                      ExpressInventoryHelper.setLastQuery(this, qNorm);
+                      MdSuiteExpressWidgetProvider.updateAllWidgets(this);
+                  } else {
+                      widgetSyncDirty = true;
+                      if (pendingWidgetSync != null) {
+                          widgetSyncHandler.removeCallbacks(pendingWidgetSync);
+                      }
+                      pendingWidgetSync = () -> {
+                          widgetSyncDirty = false;
+                          pendingWidgetSync = null;
+                          ExpressInventoryHelper.setLastQuery(ExpressSearchActivity.this, pendingWidgetQuery);
+                          MdSuiteExpressWidgetProvider.updateAllWidgets(ExpressSearchActivity.this);
+                      };
+                      widgetSyncHandler.postDelayed(pendingWidgetSync, 280);
+                  }
+
+                  if (qNorm.isEmpty()) {
+                      btnClear.setVisibility(View.GONE);
+                      resultBox.setBackgroundResource(R.drawable.widget_exp_res_idle);
+                      idleMsg.setVisibility(View.VISIBLE);
+                      resultContent.setVisibility(View.GONE);
+                      extraBox.setVisibility(View.GONE);
+                      idleMsg.setText(
+                          inventory.isEmpty()
+                              ? "No hay catálogo sincronizado todavía. Abre MD SUITE MCL y carga tu Excel de Existencias."
+                              : "Escribe o pega un código · Coincidencia instantánea sobre " + inventory.size() + " refacciones (solo disponibilidad)."
+                      );
+                      return;
+                  }
+
+                  btnClear.setVisibility(View.VISIBLE);
+                  idleMsg.setVisibility(View.GONE);
+                  resultContent.setVisibility(View.VISIBLE);
+
+                  String tone = currentResult.availability != null ? currentResult.availability.tone : "red";
+                  int boxBg = R.drawable.widget_exp_res_red;
+                  int badgeBg = R.drawable.widget_exp_badge_red;
+                  int badgeColor = Color.parseColor("#B91C1C");
+                  if ("green".equals(tone)) {
+                      boxBg = R.drawable.widget_exp_res_green;
+                      badgeBg = R.drawable.widget_exp_badge_green;
+                      badgeColor = Color.parseColor("#15803D");
+                  } else if ("orange".equals(tone)) {
+                      boxBg = R.drawable.widget_exp_res_orange;
+                      badgeBg = R.drawable.widget_exp_badge_orange;
+                      badgeColor = Color.parseColor("#C2410C");
+                  } else if ("amber".equals(tone)) {
+                      boxBg = R.drawable.widget_exp_res_amber;
+                      badgeBg = R.drawable.widget_exp_badge_amber;
+                      badgeColor = Color.parseColor("#B45309");
+                  }
+                  resultBox.setBackgroundResource(boxBg);
+                  resBadge.setBackgroundResource(badgeBg);
+                  resBadge.setTextColor(badgeColor);
+
+                  if (currentResult.found && currentResult.item != null && currentResult.availability != null) {
+                      resCode.setText(currentResult.item.code);
+                      resBadge.setText(currentResult.availability.docBadge);
+                      resDesc.setText(currentResult.item.description);
+                      resStatus.setText("Estatus: " + currentResult.availability.shareStatus);
+                      actionsRow.setVisibility(View.VISIBLE);
+                  } else {
+                      resCode.setText(currentResult.normalizedQuery);
+                      resBadge.setText("NO LOCALIZADO");
+                      resDesc.setText("No se encontró ningún código coincidente en el inventario actual.");
+                      resStatus.setText("Verifica el código o actualiza Existencias en Cargas.");
+                      actionsRow.setVisibility(View.GONE);
+                  }
+
+                  extraChipsContainer.removeAllViews();
+                  if (currentResult.extraCodes != null && !currentResult.extraCodes.isEmpty()) {
+                      extraBox.setVisibility(View.VISIBLE);
+                      float density = getResources().getDisplayMetrics().density;
+                      int padH = Math.round(10 * density);
+                      int padV = Math.round(6 * density);
+                      int marginR = Math.round(6 * density);
+                      for (ExpressInventoryHelper.Item extra : currentResult.extraCodes) {
+                          TextView chip = new TextView(this);
+                          chip.setText(extra.code);
+                          chip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                          chip.setTextSize(12f);
+                          chip.setTextColor(Color.parseColor("#0B5ED7"));
+                          chip.setBackgroundResource(R.drawable.widget_exp_chip_bg);
+                          chip.setPadding(padH, padV, padH, padV);
+                          LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                              LinearLayout.LayoutParams.WRAP_CONTENT,
+                              LinearLayout.LayoutParams.WRAP_CONTENT
+                          );
+                          lp.setMargins(0, 0, marginR, 0);
+                          chip.setLayoutParams(lp);
+                          chip.setOnClickListener(v -> {
+                              inputCode.setText(extra.code);
+                              inputCode.setSelection(extra.code.length());
+                          });
+                          extraChipsContainer.addView(chip);
+                      }
+                  } else {
+                      extraBox.setVisibility(View.GONE);
+                  }
+              }
+          }
+          EOF
+
+          mkdir -p android/app/src/main/res/drawable android/app/src/main/res/layout android/app/src/main/res/xml
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_search_box.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#F1F5F9" />
+              <corners android:radius="11dp" />
+              <stroke android:width="1.2dp" android:color="#93C5FD" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_res_idle.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#F8FAFC" />
+              <corners android:radius="11dp" />
+              <stroke android:width="1dp" android:color="#CBD5E1" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_res_green.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#F0FDF4" />
+              <corners android:radius="11dp" />
+              <stroke android:width="1.2dp" android:color="#86EFAC" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_res_amber.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#FFFBEB" />
+              <corners android:radius="11dp" />
+              <stroke android:width="1.2dp" android:color="#FCD34D" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_res_orange.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#FFF7ED" />
+              <corners android:radius="11dp" />
+              <stroke android:width="1.2dp" android:color="#FDBA74" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_res_red.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#FEF2F2" />
+              <corners android:radius="11dp" />
+              <stroke android:width="1.2dp" android:color="#FCA5A5" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_badge_green.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#DCFCE7" />
+              <corners android:radius="8dp" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_badge_amber.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#FEF3C7" />
+              <corners android:radius="8dp" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_badge_orange.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#FFEDD5" />
+              <corners android:radius="8dp" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_badge_red.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#FEE2E2" />
+              <corners android:radius="8dp" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_chip_bg.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#EFF6FF" />
+              <corners android:radius="8dp" />
+              <stroke android:width="1dp" android:color="#93C5FD" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_btn_copy.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#FFFFFF" />
+              <corners android:radius="8dp" />
+              <stroke android:width="1dp" android:color="#CBD5E1" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/widget_exp_btn_share.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#16A34A" />
+              <corners android:radius="8dp" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/ic_widget_close.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#475569"
+                  android:pathData="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/drawable/ic_widget_open_app.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#091E3A"
+                  android:pathData="M19,19H5V5h7V3H5C3.89,3 3,3.9 3,5v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2v-7h-2v7zM14,3v2h3.59l-9.83,9.83l1.41,1.41L19,6.41V10h2V3h-7z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/layout/md_suite_widget.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:gravity="center_vertical"
+              android:orientation="vertical">
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:background="@drawable/widget_bg_card"
+                  android:orientation="vertical"
+                  android:padding="8dp">
+
+                  <LinearLayout
+                      android:id="@+id/widget_header_area"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:background="@drawable/widget_header_grad"
+                      android:gravity="center_vertical"
+                      android:orientation="horizontal"
+                      android:paddingLeft="10dp"
+                      android:paddingTop="6dp"
+                      android:paddingRight="8dp"
+                      android:paddingBottom="6dp">
+
+                      <TextView
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:ellipsize="end"
+                          android:maxLines="1"
+                          android:text="MD SUITE MCL · VENTAS"
+                          android:textColor="#FFFFFF"
+                          android:textSize="12.5sp"
+                          android:textStyle="bold" />
+
+                      <TextView
+                          android:id="@+id/widget_report_date"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:layout_marginRight="6dp"
+                          android:background="@drawable/widget_date_pill"
+                          android:maxLines="1"
+                          android:paddingLeft="8dp"
+                          android:paddingTop="2.5dp"
+                          android:paddingRight="8dp"
+                          android:paddingBottom="2.5dp"
+                          android:text="Sin corte"
+                          android:textColor="#082F49"
+                          android:textSize="9.5sp"
+                          android:textStyle="bold" />
+
+                      <ImageView
+                          android:id="@+id/widget_btn_refresh"
+                          android:layout_width="24dp"
+                          android:layout_height="24dp"
+                          android:background="@drawable/widget_refresh_btn"
+                          android:contentDescription="Actualizar widget"
+                          android:padding="4dp"
+                          android:src="@drawable/ic_widget_refresh" />
+                  </LinearLayout>
+
+                  <LinearLayout
+                      android:id="@+id/widget_kpi_area"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="6dp"
+                      android:orientation="horizontal">
+
+                      <LinearLayout
+                          android:layout_width="0dp"
+                          android:layout_height="match_parent"
+                          android:layout_weight="1"
+                          android:background="@drawable/widget_kpi_blue"
+                          android:gravity="center"
+                          android:orientation="vertical"
+                          android:paddingLeft="4dp"
+                          android:paddingTop="8dp"
+                          android:paddingRight="4dp"
+                          android:paddingBottom="6dp">
+
+                          <TextView
+                              android:id="@+id/widget_val_facturado"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:ellipsize="end"
+                              android:gravity="center"
+                              android:maxLines="1"
+                              android:text="$0"
+                              android:textColor="#0B5ED7"
+                              android:textSize="13sp"
+                              android:textStyle="bold" />
+
+                          <TextView
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="1dp"
+                              android:gravity="center"
+                              android:maxLines="1"
+                              android:text="FACTURADO"
+                              android:textColor="#10223B"
+                              android:textSize="8.5sp"
+                              android:textStyle="bold" />
+                      </LinearLayout>
+
+                      <LinearLayout
+                          android:layout_width="0dp"
+                          android:layout_height="match_parent"
+                          android:layout_marginLeft="5dp"
+                          android:layout_marginRight="5dp"
+                          android:layout_weight="1"
+                          android:background="@drawable/widget_kpi_cyan"
+                          android:gravity="center"
+                          android:orientation="vertical"
+                          android:paddingLeft="4dp"
+                          android:paddingTop="8dp"
+                          android:paddingRight="4dp"
+                          android:paddingBottom="6dp">
+
+                          <TextView
+                              android:id="@+id/widget_val_objetivo"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:ellipsize="end"
+                              android:gravity="center"
+                              android:maxLines="1"
+                              android:text="$0"
+                              android:textColor="#0077B6"
+                              android:textSize="13sp"
+                              android:textStyle="bold" />
+
+                          <TextView
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="1dp"
+                              android:gravity="center"
+                              android:maxLines="1"
+                              android:text="OBJETIVO"
+                              android:textColor="#10223B"
+                              android:textSize="8.5sp"
+                              android:textStyle="bold" />
+                      </LinearLayout>
+
+                      <LinearLayout
+                          android:layout_width="0dp"
+                          android:layout_height="match_parent"
+                          android:layout_weight="1"
+                          android:background="@drawable/widget_kpi_green"
+                          android:gravity="center"
+                          android:orientation="vertical"
+                          android:paddingLeft="6dp"
+                          android:paddingTop="7dp"
+                          android:paddingRight="6dp"
+                          android:paddingBottom="5dp">
+
+                          <TextView
+                              android:id="@+id/widget_val_avance"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:gravity="center"
+                              android:maxLines="1"
+                              android:text="0%"
+                              android:textColor="#15803D"
+                              android:textSize="13.5sp"
+                              android:textStyle="bold" />
+
+                          <TextView
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="1dp"
+                              android:gravity="center"
+                              android:maxLines="1"
+                              android:text="AVANCE"
+                              android:textColor="#10223B"
+                              android:textSize="8.5sp"
+                              android:textStyle="bold" />
+
+                          <ProgressBar
+                              android:id="@+id/widget_avance_bar"
+                              style="?android:attr/progressBarStyleHorizontal"
+                              android:layout_width="match_parent"
+                              android:layout_height="4dp"
+                              android:layout_marginTop="3dp"
+                              android:max="100"
+                              android:progress="0"
+                              android:progressDrawable="@drawable/widget_progress_drawable" />
+                      </LinearLayout>
+                  </LinearLayout>
+
+                  <ImageView
+                      android:layout_width="match_parent"
+                      android:layout_height="1dp"
+                      android:layout_marginTop="6dp"
+                      android:background="#E2E8F0"
+                      android:contentDescription="@null" />
+
+                  <TextView
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="4dp"
+                      android:layout_marginBottom="4dp"
+                      android:text="ACCESOS RÁPIDOS"
+                      android:textColor="#091E3A"
+                      android:textSize="9sp"
+                      android:textStyle="bold" />
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:orientation="horizontal">
+
+                      <LinearLayout
+                          android:id="@+id/widget_btn_existencias"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:gravity="center"
+                          android:orientation="vertical">
+
+                          <LinearLayout
+                              android:layout_width="44dp"
+                              android:layout_height="31dp"
+                              android:background="@drawable/widget_act_existencias"
+                              android:gravity="center">
+                              <ImageView
+                                  android:layout_width="18dp"
+                                  android:layout_height="18dp"
+                                  android:contentDescription="Existencias"
+                                  android:src="@drawable/ic_widget_search" />
+                          </LinearLayout>
+
+                          <TextView
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="2dp"
+                              android:ellipsize="end"
+                              android:gravity="center"
+                              android:maxLines="1"
+                              android:text="Existencias"
+                              android:textColor="#10223B"
+                              android:textSize="9sp"
+                              android:textStyle="bold" />
+                      </LinearLayout>
+
+                      <LinearLayout
+                          android:id="@+id/widget_btn_cobranza"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:gravity="center"
+                          android:orientation="vertical">
+
+                          <LinearLayout
+                              android:layout_width="44dp"
+                              android:layout_height="31dp"
+                              android:background="@drawable/widget_act_cobranza"
+                              android:gravity="center">
+                              <ImageView
+                                  android:layout_width="18dp"
+                                  android:layout_height="18dp"
+                                  android:contentDescription="Cobranza"
+                                  android:src="@drawable/ic_widget_receipt" />
+                          </LinearLayout>
+
+                          <TextView
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="2dp"
+                              android:ellipsize="end"
+                              android:gravity="center"
+                              android:maxLines="1"
+                              android:text="Cobranza"
+                              android:textColor="#10223B"
+                              android:textSize="9sp"
+                              android:textStyle="bold" />
+                      </LinearLayout>
+
+                      <LinearLayout
+                          android:id="@+id/widget_btn_envios"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:gravity="center"
+                          android:orientation="vertical">
+
+                          <LinearLayout
+                              android:layout_width="44dp"
+                              android:layout_height="31dp"
+                              android:background="@drawable/widget_act_envios"
+                              android:gravity="center">
+                              <ImageView
+                                  android:layout_width="18dp"
+                                  android:layout_height="18dp"
+                                  android:contentDescription="Envíos"
+                                  android:src="@drawable/ic_widget_truck" />
+                          </LinearLayout>
+
+                          <TextView
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="2dp"
+                              android:ellipsize="end"
+                              android:gravity="center"
+                              android:maxLines="1"
+                              android:text="Envíos"
+                              android:textColor="#10223B"
+                              android:textSize="9sp"
+                              android:textStyle="bold" />
+                      </LinearLayout>
+
+                      <LinearLayout
+                          android:id="@+id/widget_btn_clientes"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:gravity="center"
+                          android:orientation="vertical">
+
+                          <LinearLayout
+                              android:layout_width="44dp"
+                              android:layout_height="31dp"
+                              android:background="@drawable/widget_act_clientes"
+                              android:gravity="center">
+                              <ImageView
+                                  android:layout_width="18dp"
+                                  android:layout_height="18dp"
+                                  android:contentDescription="Clientes"
+                                  android:src="@drawable/ic_widget_clients" />
+                          </LinearLayout>
+
+                          <TextView
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="2dp"
+                              android:ellipsize="end"
+                              android:gravity="center"
+                              android:maxLines="1"
+                              android:text="Clientes"
+                              android:textColor="#10223B"
+                              android:textSize="9sp"
+                              android:textStyle="bold" />
+                      </LinearLayout>
+
+                      <LinearLayout
+                          android:id="@+id/widget_btn_cargas"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:gravity="center"
+                          android:orientation="vertical">
+
+                          <LinearLayout
+                              android:layout_width="44dp"
+                              android:layout_height="31dp"
+                              android:background="@drawable/widget_act_cargas"
+                              android:gravity="center">
+                              <ImageView
+                                  android:layout_width="18dp"
+                                  android:layout_height="18dp"
+                                  android:contentDescription="Cargas"
+                                  android:src="@drawable/ic_widget_cloud" />
+                          </LinearLayout>
+
+                          <TextView
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="2dp"
+                              android:ellipsize="end"
+                              android:gravity="center"
+                              android:maxLines="1"
+                              android:text="Cargas"
+                              android:textColor="#10223B"
+                              android:textSize="9sp"
+                              android:textStyle="bold" />
+                      </LinearLayout>
+                  </LinearLayout>
+              </LinearLayout>
+          </LinearLayout>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/layout/md_suite_express_widget.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:gravity="center_vertical"
+              android:orientation="vertical">
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:background="@drawable/widget_bg_card"
+                  android:orientation="vertical"
+                  android:padding="8dp">
+
+                  <LinearLayout
+                      android:id="@+id/widget_exp_header"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:background="@drawable/widget_header_grad"
+                      android:gravity="center_vertical"
+                      android:orientation="horizontal"
+                      android:paddingLeft="10dp"
+                      android:paddingTop="6dp"
+                      android:paddingRight="8dp"
+                      android:paddingBottom="6dp">
+
+                      <TextView
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:ellipsize="end"
+                          android:maxLines="1"
+                          android:text="CONSULTA EXPRESS"
+                          android:textColor="#FFFFFF"
+                          android:textSize="12.5sp"
+                          android:textStyle="bold" />
+
+                      <TextView
+                          android:id="@+id/widget_exp_stamp"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:layout_marginRight="6dp"
+                          android:background="@drawable/widget_date_pill"
+                          android:ellipsize="end"
+                          android:maxLines="1"
+                          android:maxWidth="130dp"
+                          android:paddingLeft="8dp"
+                          android:paddingTop="2.5dp"
+                          android:paddingRight="8dp"
+                          android:paddingBottom="2.5dp"
+                          android:text="Catálogo local"
+                          android:textColor="#082F49"
+                          android:textSize="9.5sp"
+                          android:textStyle="bold" />
+
+                      <ImageView
+                          android:id="@+id/widget_exp_open_app"
+                          android:layout_width="24dp"
+                          android:layout_height="24dp"
+                          android:background="@drawable/widget_refresh_btn"
+                          android:contentDescription="Abrir en MD Suite"
+                          android:padding="4dp"
+                          android:src="@drawable/ic_widget_open_app" />
+                  </LinearLayout>
+
+                  <LinearLayout
+                      android:id="@+id/widget_exp_search_bar"
+                      android:layout_width="match_parent"
+                      android:layout_height="38dp"
+                      android:layout_marginTop="6dp"
+                      android:background="@drawable/widget_exp_search_box"
+                      android:gravity="center_vertical"
+                      android:orientation="horizontal"
+                      android:paddingLeft="10dp"
+                      android:paddingRight="6dp">
+
+                      <ImageView
+                          android:layout_width="18dp"
+                          android:layout_height="18dp"
+                          android:contentDescription="Buscar código"
+                          android:src="@drawable/ic_widget_search" />
+
+                      <TextView
+                          android:id="@+id/widget_exp_query_text"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_marginLeft="8dp"
+                          android:layout_weight="1"
+                          android:ellipsize="end"
+                          android:maxLines="1"
+                          android:text="Buscar código (Ej. 01170111)..."
+                          android:textColor="#64748B"
+                          android:textSize="12.5sp"
+                          android:textStyle="bold"
+                          android:typeface="monospace" />
+
+                      <ImageView
+                          android:id="@+id/widget_exp_btn_clear"
+                          android:layout_width="26dp"
+                          android:layout_height="26dp"
+                          android:contentDescription="Limpiar"
+                          android:padding="4dp"
+                          android:src="@drawable/ic_widget_close"
+                          android:visibility="gone" />
+                  </LinearLayout>
+
+                  <LinearLayout
+                      android:id="@+id/widget_exp_result_box"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="6dp"
+                      android:background="@drawable/widget_exp_res_idle"
+                      android:orientation="vertical"
+                      android:padding="8dp">
+
+                      <TextView
+                          android:id="@+id/widget_exp_idle_msg"
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:gravity="center"
+                          android:maxLines="2"
+                          android:paddingTop="6dp"
+                          android:paddingBottom="6dp"
+                          android:text="Toca el buscador para consultar código, descripción y disponibilidad al instante"
+                          android:textColor="#475569"
+                          android:textSize="11sp" />
+
+                      <LinearLayout
+                          android:id="@+id/widget_exp_result_content"
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:orientation="vertical"
+                          android:visibility="gone">
+
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:gravity="center_vertical"
+                              android:orientation="horizontal">
+
+                              <TextView
+                                  android:id="@+id/widget_exp_res_code"
+                                  android:layout_width="0dp"
+                                  android:layout_height="wrap_content"
+                                  android:layout_weight="1"
+                                  android:ellipsize="end"
+                                  android:maxLines="1"
+                                  android:text="01170111"
+                                  android:textColor="#0B5ED7"
+                                  android:textSize="14sp"
+                                  android:textStyle="bold"
+                                  android:typeface="monospace" />
+
+                              <TextView
+                                  android:id="@+id/widget_exp_res_badge"
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:background="@drawable/widget_exp_badge_green"
+                                  android:paddingLeft="8dp"
+                                  android:paddingTop="2dp"
+                                  android:paddingRight="8dp"
+                                  android:paddingBottom="2dp"
+                                  android:text="DISPONIBLE"
+                                  android:textColor="#15803D"
+                                  android:textSize="9.5sp"
+                                  android:textStyle="bold" />
+                          </LinearLayout>
+
+                          <TextView
+                              android:id="@+id/widget_exp_res_desc"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="3dp"
+                              android:ellipsize="end"
+                              android:maxLines="2"
+                              android:text="DESCRIPCIÓN"
+                              android:textColor="#10223B"
+                              android:textSize="11.5sp"
+                              android:textStyle="bold" />
+
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="5dp"
+                              android:gravity="center_vertical"
+                              android:orientation="horizontal">
+
+                              <TextView
+                                  android:id="@+id/widget_exp_res_status"
+                                  android:layout_width="0dp"
+                                  android:layout_height="wrap_content"
+                                  android:layout_weight="1"
+                                  android:ellipsize="end"
+                                  android:maxLines="1"
+                                  android:text="Estatus: DISPONIBLE"
+                                  android:textColor="#475569"
+                                  android:textSize="10sp"
+                                  android:textStyle="bold" />
+
+                              <TextView
+                                  android:id="@+id/widget_exp_btn_copy"
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginRight="5dp"
+                                  android:background="@drawable/widget_exp_btn_copy"
+                                  android:paddingLeft="8dp"
+                                  android:paddingTop="3dp"
+                                  android:paddingRight="8dp"
+                                  android:paddingBottom="3dp"
+                                  android:text="Copiar"
+                                  android:textColor="#10223B"
+                                  android:textSize="10sp"
+                                  android:textStyle="bold" />
+
+                              <TextView
+                                  android:id="@+id/widget_exp_btn_share"
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:background="@drawable/widget_exp_btn_share"
+                                  android:paddingLeft="8dp"
+                                  android:paddingTop="3dp"
+                                  android:paddingRight="8dp"
+                                  android:paddingBottom="3dp"
+                                  android:text="Compartir"
+                                  android:textColor="#FFFFFF"
+                                  android:textSize="10sp"
+                                  android:textStyle="bold" />
+                          </LinearLayout>
+                      </LinearLayout>
+                  </LinearLayout>
+              </LinearLayout>
+          </LinearLayout>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/layout/activity_express_search.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/exp_modal_backdrop"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="#99091E3A"
+              android:gravity="center_horizontal|top"
+              android:orientation="vertical"
+              android:paddingLeft="14dp"
+              android:paddingTop="38dp"
+              android:paddingRight="14dp"
+              android:paddingBottom="14dp">
+
+              <LinearLayout
+                  android:id="@+id/exp_modal_card"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:background="@drawable/widget_bg_card"
+                  android:orientation="vertical"
+                  android:padding="12dp">
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:background="@drawable/widget_header_grad"
+                      android:gravity="center_vertical"
+                      android:orientation="horizontal"
+                      android:paddingLeft="12dp"
+                      android:paddingTop="8dp"
+                      android:paddingRight="8dp"
+                      android:paddingBottom="8dp">
+
+                      <TextView
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:text="CONSULTA EXPRESS"
+                          android:textColor="#FFFFFF"
+                          android:textSize="14sp"
+                          android:textStyle="bold" />
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:layout_marginRight="6dp"
+                          android:background="@drawable/widget_date_pill"
+                          android:paddingLeft="8dp"
+                          android:paddingTop="3dp"
+                          android:paddingRight="8dp"
+                          android:paddingBottom="3dp"
+                          android:text="Solo disponibilidad"
+                          android:textColor="#082F49"
+                          android:textSize="10sp"
+                          android:textStyle="bold" />
+
+                      <ImageView
+                          android:id="@+id/exp_modal_btn_close"
+                          android:layout_width="28dp"
+                          android:layout_height="28dp"
+                          android:background="@drawable/widget_refresh_btn"
+                          android:contentDescription="Cerrar"
+                          android:padding="5dp"
+                          android:src="@drawable/ic_widget_close" />
+                  </LinearLayout>
+
+                  <TextView
+                      android:id="@+id/exp_modal_stamp"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="6dp"
+                      android:text="Actualización de inventario: Sin catálogo"
+                      android:textColor="#64748B"
+                      android:textSize="11sp"
+                      android:textStyle="bold" />
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="46dp"
+                      android:layout_marginTop="6dp"
+                      android:background="@drawable/widget_exp_search_box"
+                      android:gravity="center_vertical"
+                      android:orientation="horizontal"
+                      android:paddingLeft="10dp"
+                      android:paddingRight="6dp">
+
+                      <ImageView
+                          android:layout_width="20dp"
+                          android:layout_height="20dp"
+                          android:contentDescription="Buscar"
+                          android:src="@drawable/ic_widget_search" />
+
+                      <EditText
+                          android:id="@+id/exp_modal_input"
+                          android:layout_width="0dp"
+                          android:layout_height="match_parent"
+                          android:layout_marginLeft="8dp"
+                          android:layout_weight="1"
+                          android:background="@null"
+                          android:hint="Código (Ej. 01170111)"
+                          android:imeOptions="actionSearch"
+                          android:inputType="textNoSuggestions|textCapCharacters"
+                          android:maxLines="1"
+                          android:singleLine="true"
+                          android:textColor="#091E3A"
+                          android:textColorHint="#94A3B8"
+                          android:textSize="15sp"
+                          android:textStyle="bold"
+                          android:typeface="monospace" />
+
+                      <ImageView
+                          android:id="@+id/exp_modal_btn_clear"
+                          android:layout_width="32dp"
+                          android:layout_height="32dp"
+                          android:contentDescription="Limpiar código"
+                          android:padding="6dp"
+                          android:src="@drawable/ic_widget_close"
+                          android:visibility="gone" />
+                  </LinearLayout>
+
+                  <LinearLayout
+                      android:id="@+id/exp_modal_result_box"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="10dp"
+                      android:background="@drawable/widget_exp_res_idle"
+                      android:orientation="vertical"
+                      android:padding="10dp">
+
+                      <TextView
+                          android:id="@+id/exp_modal_idle_msg"
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:gravity="center"
+                          android:paddingTop="8dp"
+                          android:paddingBottom="8dp"
+                          android:text="Escribe un código para consultar al instante"
+                          android:textColor="#475569"
+                          android:textSize="12sp" />
+
+                      <LinearLayout
+                          android:id="@+id/exp_modal_result_content"
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:orientation="vertical"
+                          android:visibility="gone">
+
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:gravity="center_vertical"
+                              android:orientation="horizontal">
+
+                              <TextView
+                                  android:id="@+id/exp_modal_res_code"
+                                  android:layout_width="0dp"
+                                  android:layout_height="wrap_content"
+                                  android:layout_weight="1"
+                                  android:text="01170111"
+                                  android:textColor="#0B5ED7"
+                                  android:textSize="16sp"
+                                  android:textStyle="bold"
+                                  android:typeface="monospace" />
+
+                              <TextView
+                                  android:id="@+id/exp_modal_res_badge"
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:background="@drawable/widget_exp_badge_green"
+                                  android:paddingLeft="9dp"
+                                  android:paddingTop="3dp"
+                                  android:paddingRight="9dp"
+                                  android:paddingBottom="3dp"
+                                  android:text="DISPONIBLE"
+                                  android:textColor="#15803D"
+                                  android:textSize="10.5sp"
+                                  android:textStyle="bold" />
+                          </LinearLayout>
+
+                          <TextView
+                              android:id="@+id/exp_modal_res_desc"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="6dp"
+                              android:text="DESCRIPCIÓN"
+                              android:textColor="#10223B"
+                              android:textSize="14sp"
+                              android:textStyle="bold" />
+
+                          <TextView
+                              android:id="@+id/exp_modal_res_status"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="4dp"
+                              android:text="Estatus: DISPONIBLE"
+                              android:textColor="#475569"
+                              android:textSize="12sp"
+                              android:textStyle="bold" />
+
+                          <LinearLayout
+                              android:id="@+id/exp_modal_actions_row"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="10dp"
+                              android:orientation="horizontal">
+
+                              <TextView
+                                  android:id="@+id/exp_modal_btn_copy"
+                                  android:layout_width="0dp"
+                                  android:layout_height="36dp"
+                                  android:layout_marginRight="6dp"
+                                  android:layout_weight="1"
+                                  android:background="@drawable/widget_exp_btn_copy"
+                                  android:gravity="center"
+                                  android:text="Copiar"
+                                  android:textColor="#10223B"
+                                  android:textSize="12.5sp"
+                                  android:textStyle="bold" />
+
+                              <TextView
+                                  android:id="@+id/exp_modal_btn_share"
+                                  android:layout_width="0dp"
+                                  android:layout_height="36dp"
+                                  android:layout_weight="1"
+                                  android:background="@drawable/widget_exp_btn_share"
+                                  android:gravity="center"
+                                  android:text="Compartir"
+                                  android:textColor="#FFFFFF"
+                                  android:textSize="12.5sp"
+                                  android:textStyle="bold" />
+                          </LinearLayout>
+                      </LinearLayout>
+                  </LinearLayout>
+
+                  <LinearLayout
+                      android:id="@+id/exp_modal_extra_box"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="8dp"
+                      android:orientation="vertical"
+                      android:visibility="gone">
+
+                      <TextView
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:layout_marginBottom="4dp"
+                          android:text="OTROS CÓDIGOS COINCIDENTES:"
+                          android:textColor="#64748B"
+                          android:textSize="10.5sp"
+                          android:textStyle="bold" />
+
+                      <HorizontalScrollView
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:scrollbars="none">
+
+                          <LinearLayout
+                              android:id="@+id/exp_modal_extra_chips"
+                              android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:orientation="horizontal" />
+                      </HorizontalScrollView>
+                  </LinearLayout>
+
+                  <TextView
+                      android:id="@+id/exp_modal_btn_open_app"
+                      android:layout_width="match_parent"
+                      android:layout_height="34dp"
+                      android:layout_marginTop="10dp"
+                      android:background="@drawable/widget_exp_chip_bg"
+                      android:gravity="center"
+                      android:text="Abrir Consulta Express completa en MD SUITE"
+                      android:textColor="#0B5ED7"
+                      android:textSize="12sp"
+                      android:textStyle="bold" />
+              </LinearLayout>
+          </LinearLayout>
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/xml/md_suite_widget_info.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/md_suite_widget"
+              android:minWidth="250dp"
+              android:minHeight="110dp"
+              android:minResizeWidth="220dp"
+              android:minResizeHeight="110dp"
+              android:previewLayout="@layout/md_suite_widget"
+              android:resizeMode="horizontal|vertical"
+              android:targetCellWidth="4"
+              android:targetCellHeight="2"
+              android:updatePeriodMillis="1800000"
+              android:widgetCategory="home_screen" />
+          EOF
+
+          cat << 'EOF' > android/app/src/main/res/xml/md_suite_express_widget_info.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/md_suite_express_widget"
+              android:minWidth="250dp"
+              android:minHeight="110dp"
+              android:minResizeWidth="220dp"
+              android:minResizeHeight="110dp"
+              android:previewLayout="@layout/md_suite_express_widget"
+              android:resizeMode="horizontal|vertical"
+              android:targetCellWidth="4"
+              android:targetCellHeight="2"
+              android:updatePeriodMillis="1800000"
+              android:widgetCategory="home_screen" />
+          EOF
+
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(p, "utf8");
+            if (!xml.includes("MdSuiteWidgetProvider")) {
+              const receiverXml =
+                "        <receiver\n" +
+                "            android:name=\"com.mcl.mdsuite.MdSuiteWidgetProvider\"\n" +
+                "            android:label=\"MD SUITE · Ventas y Accesos\"\n" +
+                "            android:exported=\"true\">\n" +
+                "            <intent-filter>\n" +
+                "                <action android:name=\"android.appwidget.action.APPWIDGET_UPDATE\" />\n" +
+                "                <action android:name=\"com.mcl.mdsuite.ACTION_REFRESH_WIDGET\" />\n" +
+                "            </intent-filter>\n" +
+                "            <meta-data\n" +
+                "                android:name=\"android.appwidget.provider\"\n" +
+                "                android:resource=\"@xml/md_suite_widget_info\" />\n" +
+                "        </receiver>\n";
+              xml = xml.replace("</application>", receiverXml + "\n    </application>");
+            }
+            if (!xml.includes("MdSuiteExpressWidgetProvider")) {
+              const expressXml =
+                "        <receiver\n" +
+                "            android:name=\"com.mcl.mdsuite.MdSuiteExpressWidgetProvider\"\n" +
+                "            android:label=\"MD SUITE · Consulta Express\"\n" +
+                "            android:exported=\"true\">\n" +
+                "            <intent-filter>\n" +
+                "                <action android:name=\"android.appwidget.action.APPWIDGET_UPDATE\" />\n" +
+                "                <action android:name=\"com.mcl.mdsuite.ACTION_CLEAR_EXPRESS\" />\n" +
+                "            </intent-filter>\n" +
+                "            <meta-data\n" +
+                "                android:name=\"android.appwidget.provider\"\n" +
+                "                android:resource=\"@xml/md_suite_express_widget_info\" />\n" +
+                "        </receiver>\n" +
+                "        <activity\n" +
+                "            android:name=\"com.mcl.mdsuite.ExpressSearchActivity\"\n" +
+                "            android:exported=\"true\"\n" +
+                "            android:theme=\"@android:style/Theme.Translucent.NoTitleBar\"\n" +
+                "            android:windowSoftInputMode=\"stateAlwaysVisible|adjustResize\"\n" +
+                "            android:excludeFromRecents=\"true\"\n" +
+                "            android:taskAffinity=\"\" />\n";
+              xml = xml.replace("</application>", expressXml + "\n    </application>");
+            }
+            if (!xml.includes("alwaysRetainTaskState")) {
+              xml = xml.replace(
+                /(<activity\b[^>]*android:name="(?:com\.mcl\.mdsuite)?\.MainActivity"[^>]*)/,
+                (m) => {
+                  let tag = m;
+                  if (!/android:alwaysRetainTaskState=/.test(tag)) {
+                    tag += '\n            android:alwaysRetainTaskState="true"';
+                  }
+                  if (!/android:launchMode=/.test(tag)) {
+                    tag += '\n            android:launchMode="singleTask"';
+                  }
+                  if (/android:configChanges="[^"]*"/.test(tag)) {
+                    tag = tag.replace(
+                      /android:configChanges="[^"]*"/,
+                      'android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|fontScale"'
+                    );
+                  } else {
+                    tag += '\n            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|fontScale"';
+                  }
+                  return tag;
+                }
+              );
+            }
+            fs.writeFileSync(p, xml);
+          '
+
+          cat << 'EOF' > android/app/src/main/java/com/mcl/mdsuite/MainActivity.java
+          package com.mcl.mdsuite;
+
+          import android.content.Intent;
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              private void handleWidgetIntent(Intent intent, boolean notifyWeb) {
+                  if (intent == null) return;
+                  String openTab = intent.getStringExtra("openTab");
+                  String openSub = intent.getStringExtra("openSub");
+                  String expressQuery = intent.getStringExtra("expressQuery");
+                  if (openTab != null && !openTab.trim().isEmpty()) {
+                      WidgetBridgePlugin.setPendingAction(openTab, openSub, expressQuery);
+                      if (notifyWeb && getBridge() != null) {
+                          getBridge().triggerWindowJSEvent("mdsuite:widgetAction");
+                      }
+                  }
+              }
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(OutlookMailerPlugin.class);
+                  registerPlugin(WidgetBridgePlugin.class);
+                  handleWidgetIntent(getIntent(), false);
+                  super.onCreate(savedInstanceState);
+              }
+
+              @Override
+              public void onPause() {
+                  if (getBridge() != null) {
+                      getBridge().triggerWindowJSEvent("mdsuite:saveWorkspace");
+                  }
+                  super.onPause();
+              }
+
+              @Override
+              public void onStop() {
+                  if (getBridge() != null) {
+                      getBridge().triggerWindowJSEvent("mdsuite:saveWorkspace");
+                  }
+                  super.onStop();
+              }
+
+              @Override
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  setIntent(intent);
+                  handleWidgetIntent(intent, true);
+              }
+          }
+          EOF
+          npx -y @capacitor/assets generate --android
+          npx cap sync android
+
+      - name: Compilar APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Subir APK para descarga
+        uses: actions/upload-artifact@v4
+        with:
+          name: MD-SUITE-MCL-V5.2-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          

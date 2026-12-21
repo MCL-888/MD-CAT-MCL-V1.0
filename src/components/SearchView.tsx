@@ -1,0 +1,661 @@
+import React, {useDeferredValue, useMemo} from 'react';
+import type {
+  FuelFilter,
+  MasterCatalogIndex,
+  PartOccurrence,
+  PartSearchGroup,
+  SegmentFilter,
+} from '../types/catalog';
+import {SEGMENT_META} from '../types/catalog';
+import {isQtyActive, type PrecomputedMaps, searchCatalogIndex} from '../services/searchLogic';
+
+interface SearchViewProps {
+  index: MasterCatalogIndex;
+  maps: PrecomputedMaps;
+  query: string;
+  onQueryChange: (q: string) => void;
+  segment: SegmentFilter;
+  onSegmentChange: (s: SegmentFilter) => void;
+  fuel: FuelFilter;
+  onFuelChange: (f: FuelFilter) => void;
+  onlyReplacements: boolean;
+  onToggleReplacements: () => void;
+  onlyKits: boolean;
+  onToggleKits: () => void;
+  onOpenOccurrence: (occ: PartOccurrence, group: PartSearchGroup) => void;
+  onExportOccurrence: (occ: PartOccurrence, group: PartSearchGroup) => void;
+  onBrowseCatalogs: () => void;
+  onSelectQueryCode: (code: string) => void;
+}
+
+const SEG_TABS: {id: SegmentFilter; label: string}[] = [
+  {id: 'ALL', label: 'Todos'},
+  {id: '2R', label: '2R'},
+  {id: '3R', label: '3R'},
+  {id: '4R', label: '4R'},
+];
+
+const QUICK_EXAMPLES = [
+  {code: '39128321', label: '39128321 · En 8 catálogos'},
+  {code: 'AU172078', label: 'AU172078 · Válvula GLP'},
+  {code: 'AN101418', label: 'AN101418 · Reemplazo'},
+  {code: 'DK101067', label: 'DK101067 · En Kit'},
+  {code: '01100342', label: '01100342 · Ceros iniciales'},
+  {code: 'valvula', label: 'valvula · Texto ES'},
+];
+
+function getCardAccentClass(group: PartSearchGroup): string {
+  if (group.fuels.lpgOnly) return 'red';
+  if (group.replacedBy.length > 0 || group.replaces.length > 0) return 'purple';
+  if (group.inKits.length > 0 || group.asKit) return 'amber';
+  if (group.segmentCounts['4R'] > 0 && group.segmentCounts['3R'] === 0 && group.segmentCounts['2R'] === 0) {
+    return 'green';
+  }
+  if (group.segmentCounts['3R'] > 0) return 'cyan';
+  return '';
+}
+
+function formatQtyCell(val?: string): string {
+  return isQtyActive(val) ? String(val).trim() : '—';
+}
+
+export const SearchView: React.FC<SearchViewProps> = ({
+  index,
+  maps,
+  query,
+  onQueryChange,
+  segment,
+  onSegmentChange,
+  fuel,
+  onFuelChange,
+  onlyReplacements,
+  onToggleReplacements,
+  onlyKits,
+  onToggleKits,
+  onOpenOccurrence,
+  onExportOccurrence,
+  onBrowseCatalogs,
+  onSelectQueryCode,
+}) => {
+  const deferredQuery = useDeferredValue(query);
+  const hasFilters = Boolean(deferredQuery.trim()) || segment !== 'ALL' || fuel !== 'ALL' || onlyReplacements || onlyKits;
+  const isStale = query !== deferredQuery;
+
+  const {groups, totalMatches} = useMemo(() => {
+    if (!hasFilters) return {groups: [], totalMatches: 0};
+    return searchCatalogIndex(index, maps, deferredQuery, {
+      segment,
+      fuel,
+      onlyWithReplacement: onlyReplacements,
+      onlyInKit: onlyKits,
+      limit: 60,
+    });
+  }, [index, maps, deferredQuery, segment, fuel, onlyReplacements, onlyKits, hasFilters]);
+
+  const lpgTotal = maps.lpgOnlyCount;
+
+  const renderOriginCatalog = (catalogId: string) => {
+    const cat = maps.catalogMap.get(catalogId);
+    if (!cat) return null;
+    const sm = SEGMENT_META[cat.segment];
+    return (
+      <span className="origin-cat-meta">
+        <span style={{color: sm.hex, fontWeight: 800}}>{sm.label}</span>
+        <span>·</span>
+        <span>{cat.name}</span>
+      </span>
+    );
+  };
+
+  return (
+    <div className="page-container">
+      {/* Hero Buscador */}
+      <section className="search-hero" aria-label="Buscador global de refacciones">
+        <div style={{display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', marginBottom: '12px'}}>
+          <div>
+            <h1 className="head-font" style={{margin: 0, fontSize: '26px', fontWeight: 800, letterSpacing: '0.3px', lineHeight: 1.1}}>
+              Buscador Global de Refacciones
+            </h1>
+            <p style={{margin: '4px 0 0 0', fontSize: '13px', color: '#CBD5E1'}}>
+              Compara coincidencias de un código entre todos los catálogos con cantidades por combustible, globo, notas, reemplazos y kits.
+            </p>
+          </div>
+          <button type="button" className="suite-link-btn" onClick={onBrowseCatalogs}>
+            Explorar {index.catalogs.length} {index.catalogs.length === 1 ? 'catálogo' : 'catálogos'}
+          </button>
+        </div>
+
+        <div className="search-input-wrap">
+          <svg
+            width="19"
+            height="19"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#5A6E89"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            style={{position: 'absolute', left: '14px', pointerEvents: 'none'}}
+          >
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            type="search"
+            className="search-hero-inp"
+            aria-label="Buscar por código o descripción"
+            placeholder="Ej. 39128321, AA102093, válvula..."
+            value={query}
+            onChange={(e) => onQueryChange(e.target.value)}
+            autoComplete="off"
+            autoCapitalize="characters"
+            enterKeyHint="search"
+            spellCheck={false}
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => onQueryChange('')}
+              aria-label="Limpiar búsqueda"
+              style={{
+                position: 'absolute',
+                right: '8px',
+                width: '32px',
+                height: '32px',
+                borderRadius: '50%',
+                border: 0,
+                background: '#E2E8F0',
+                color: '#091E3A',
+                fontWeight: 800,
+                fontSize: '14px',
+                cursor: 'pointer',
+                display: 'grid',
+                placeItems: 'center',
+              }}
+            >
+              ×
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Filtros de Segmento y Combustible / Estado */}
+      <div className="card" style={{padding: '12px 14px'}}>
+        <div className="filter-bar-layout">
+          <div className="seg-tabs" role="tablist" aria-label="Filtrar por segmento de vehículo">
+            {SEG_TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={segment === t.id}
+                className={`seg-tab${
+                  segment === t.id
+                    ? t.id === '3R'
+                      ? ' active-cyan'
+                      : t.id === '4R'
+                        ? ' active-green'
+                        : ' active'
+                    : ''
+                }`}
+                onClick={() => onSegmentChange(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="chip-scroll">
+            <button
+              type="button"
+              className={`chip${fuel === 'ALL' ? ' active' : ''}`}
+              onClick={() => onFuelChange('ALL')}
+            >
+              Todo comb.
+            </button>
+            <button
+              type="button"
+              className={`chip${fuel === 'PET' ? ' active' : ''}`}
+              onClick={() => onFuelChange(fuel === 'PET' ? 'ALL' : 'PET')}
+            >
+              PET
+            </button>
+            <button
+              type="button"
+              className={`chip${fuel === 'CNG' ? ' active' : ''}`}
+              onClick={() => onFuelChange(fuel === 'CNG' ? 'ALL' : 'CNG')}
+            >
+              CNG
+            </button>
+            <button
+              type="button"
+              className={`chip chip-lpg-hint${fuel === 'LPG_ONLY' ? ' active-red' : ''}`}
+              onClick={() => onFuelChange(fuel === 'LPG_ONLY' ? 'ALL' : 'LPG_ONLY')}
+            >
+              Solo GLP ({lpgTotal})
+            </button>
+            <button
+              type="button"
+              className={`chip${onlyReplacements ? ' active' : ''}`}
+              onClick={onToggleReplacements}
+            >
+              Reemplazos
+            </button>
+            <button
+              type="button"
+              className={`chip${onlyKits ? ' active' : ''}`}
+              onClick={onToggleKits}
+            >
+              En Kit
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Estado inicial (Resumen + ejemplos) */}
+      {!hasFilters && (
+        <>
+          <div className="kpi-grid" style={{marginBottom: '12px'}}>
+            <div className="kpi-tile">
+              <div className="kpi-val">{index.catalogs.length}</div>
+              <div className="kpi-lbl">Catálogos indexados</div>
+            </div>
+            <div className="kpi-tile">
+              <div className="kpi-val" style={{color: 'var(--cyan)'}}>{index.plates.length}</div>
+              <div className="kpi-lbl">Láminas WebP HD</div>
+            </div>
+            <div className="kpi-tile">
+              <div className="kpi-val" style={{color: 'var(--primary)'}}>{index.parts.length.toLocaleString('es-MX')}</div>
+              <div className="kpi-lbl">Registros de pieza</div>
+            </div>
+            <div className="kpi-tile">
+              <div className="kpi-val" style={{color: 'var(--purple)'}}>{index.replacements.length}</div>
+              <div className="kpi-lbl">Reemplazos (Amendment)</div>
+            </div>
+            <div className="kpi-tile">
+              <div className="kpi-val" style={{color: 'var(--amber)'}}>{index.kits.length}</div>
+              <div className="kpi-lbl">Kits (Kit List)</div>
+            </div>
+          </div>
+
+          <div className="card cyan">
+            <div className="sec-head" style={{marginBottom: '8px'}}>
+              <h2 className="sec-title">Consultas rápidas de prueba</h2>
+              <span className="badge b-cyan">Índice offline listo</span>
+            </div>
+            <p style={{margin: '0 0 10px 0', fontSize: '13px', color: 'var(--muted)'}}>
+              Toca cualquiera de estas búsquedas para comparar compatibilidades entre catálogos, etiquetas GLP en rojo, reemplazos de Amendment Sheet y kits.
+            </p>
+            <div style={{display: 'flex', flexWrap: 'wrap', gap: '8px'}}>
+              {QUICK_EXAMPLES.map((ex) => (
+                <button
+                  key={ex.code}
+                  type="button"
+                  className="btn btn-sec btn-sm"
+                  onClick={() => onQueryChange(ex.code)}
+                >
+                  {ex.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Resultados */}
+      {hasFilters && (
+        <>
+          <div className="sec-head" style={{marginBottom: '8px', paddingInline: '2px'}}>
+            <div style={{fontSize: '13px', fontWeight: 700, color: 'var(--muted)'}}>
+              {totalMatches === 0
+                ? 'Sin coincidencias con los filtros actuales'
+                : totalMatches > groups.length
+                  ? `Mostrando ${groups.length} de ${totalMatches} códigos encontrados`
+                  : `${totalMatches} ${totalMatches === 1 ? 'código encontrado' : 'códigos encontrados'}`}
+            </div>
+            <button
+              type="button"
+              className="btn btn-sec btn-sm"
+              onClick={() => {
+                onQueryChange('');
+                onSegmentChange('ALL');
+                onFuelChange('ALL');
+                if (onlyReplacements) onToggleReplacements();
+                if (onlyKits) onToggleKits();
+              }}
+            >
+              Limpiar filtros
+            </button>
+          </div>
+
+          {groups.length === 0 ? (
+            <div className="card amber">
+              <div className="sec-title" style={{marginBottom: '4px'}}>No se encontraron refacciones</div>
+              <p style={{margin: 0, fontSize: '13px', color: 'var(--muted)'}}>
+                Prueba con menos letras, sin espacios ni guiones, o cambia el filtro de segmento a <strong>Todos</strong>.
+              </p>
+            </div>
+          ) : (
+            <div style={{opacity: isStale ? 0.72 : 1, transition: 'opacity 120ms ease'}}>
+              {groups.map((group) => {
+                const accentClass = getCardAccentClass(group);
+                const fuelSummary = group.fuels.lpgOnly
+                  ? 'Solo GLP'
+                  : [
+                      group.fuels.pet ? 'PET' : '',
+                      group.fuels.cng ? 'CNG' : '',
+                      group.fuels.lpg ? 'LPG' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+                const segSummary = (['2R', '3R', '4R'] as const)
+                  .filter((seg) => group.segmentCounts[seg] > 0)
+                  .map((seg) => `${seg}: ${group.segmentCounts[seg]}`)
+                  .join(' · ');
+                const hasOtherSegments =
+                  typeof group.totalCatalogCountAllSegments === 'number' &&
+                  group.totalCatalogCountAllSegments > group.catalogCount;
+
+                return (
+                  <article key={group.code} className={`card ${accentClass}`}>
+                    <div className="result-head">
+                      <div style={{minWidth: 0, flex: '1 1 260px'}}>
+                        <div style={{display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap'}}>
+                          <span
+                            className="mono"
+                            style={{
+                              fontSize: '19px',
+                              fontWeight: 800,
+                              color: group.fuels.lpgOnly ? 'var(--red-text)' : 'var(--text)',
+                            }}
+                          >
+                            {group.code}
+                          </span>
+                          {group.fuels.lpgOnly && <span className="badge b-err">Solo GLP</span>}
+                          {!group.fuels.lpgOnly && fuelSummary && (
+                            <span className="result-inline-meta">{fuelSummary}</span>
+                          )}
+                          {group.asKit && <span className="badge b-warn">Es un Kit</span>}
+                        </div>
+
+                        <div style={{fontSize: '15px', fontWeight: 700, marginTop: '4px', color: 'var(--text)'}}>
+                          {group.descEs}
+                        </div>
+                        <div style={{fontSize: '12.5px', color: 'var(--muted)'}}>
+                          EN: {group.descEn}
+                        </div>
+                      </div>
+
+                      <div className="result-compat-summary tabular-nums">
+                        <div className="result-compat-main">
+                          {group.catalogCount} {group.catalogCount === 1 ? 'catálogo' : 'catálogos'}
+                          {group.occurrences.length > 0 && (
+                            <span style={{color: 'var(--muted)', fontWeight: 600}}>
+                              {' '}· {group.occurrences.length}{' '}
+                              {group.occurrences.length === 1 ? 'aparición' : 'apariciones'}
+                            </span>
+                          )}
+                        </div>
+                        {segSummary && (
+                          <div className="result-compat-segs">{segSummary}</div>
+                        )}
+                        {hasOtherSegments && (
+                          <div className="result-compat-other">
+                            También existe en otros segmentos (total: {group.totalCatalogCountAllSegments} catálogos)
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Reemplazos (Amendment Sheet) */}
+                    {(group.replacedBy.length > 0 || group.replaces.length > 0) && (
+                      <div className="subcard" style={{marginTop: '10px', marginBottom: '6px', background: 'var(--purple-bg)', borderColor: 'rgba(109, 40, 217, 0.25)'}}>
+                        <div style={{fontSize: '11.5px', fontWeight: 800, color: 'var(--purple-text)', marginBottom: '4px'}}>
+                          Amendment Sheet · Reemplazos
+                        </div>
+                        {group.replacedBy.map((r, i) => (
+                          <div key={`rb-${i}`} className="rel-row">
+                            <span>Reemplazado por:</span>
+                            {r.newCode ? (
+                              <button
+                                type="button"
+                                className="btn btn-sec btn-sm mono"
+                                style={{minHeight: '28px', padding: '2px 8px'}}
+                                onClick={() => onSelectQueryCode(r.newCode)}
+                              >
+                                {r.newCode}
+                              </button>
+                            ) : (
+                              <strong style={{color: 'var(--red-text)'}}>Eliminada</strong>
+                            )}
+                            {renderOriginCatalog(r.catalogId)}
+                            {(r.date || r.remarks) && (
+                              <span style={{color: 'var(--muted)', fontSize: '11.5px'}}>
+                                {[r.date, r.remarks].filter(Boolean).join(' · ')}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                        {group.replaces.map((r, i) => (
+                          <div key={`rp-${i}`} className="rel-row">
+                            <span>Sustituye a:</span>
+                            {r.oldCode ? (
+                              <button
+                                type="button"
+                                className="btn btn-sec btn-sm mono"
+                                style={{minHeight: '28px', padding: '2px 8px'}}
+                                onClick={() => onSelectQueryCode(r.oldCode)}
+                              >
+                                {r.oldCode}
+                              </button>
+                            ) : (
+                              <strong>Pieza nueva agregada</strong>
+                            )}
+                            {renderOriginCatalog(r.catalogId)}
+                            {(r.date || r.remarks) && (
+                              <span style={{color: 'var(--muted)', fontSize: '11.5px'}}>
+                                {[r.date, r.remarks].filter(Boolean).join(' · ')}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Kits (Kit List) */}
+                    {(group.inKits.length > 0 || group.asKit) && (
+                      <div className="subcard" style={{marginTop: '8px', marginBottom: '6px', background: 'var(--amber-bg)', borderColor: 'rgba(217, 119, 6, 0.3)'}}>
+                        <div style={{fontSize: '11.5px', fontWeight: 800, color: 'var(--amber-text)', marginBottom: '4px'}}>
+                          Kit List · Kits relacionados
+                        </div>
+                        {group.inKits.map((k) => (
+                          <div key={`inkit-${k.catalogId}-${k.kitCode}`} className="rel-row" style={{marginBottom: '2px'}}>
+                            <span>
+                              Incluido en{' '}
+                              <button
+                                type="button"
+                                className="mono"
+                                onClick={() => onSelectQueryCode(k.kitCode)}
+                                style={{background: 'transparent', border: 0, padding: 0, fontWeight: 800, color: 'var(--primary)', cursor: 'pointer', textDecoration: 'underline'}}
+                              >
+                                {k.kitCode}
+                              </button>{' '}
+                              — {k.kitDescription}
+                            </span>
+                            {renderOriginCatalog(k.catalogId)}
+                          </div>
+                        ))}
+                        {group.asKit && (
+                          <div style={{fontSize: '12px', color: 'var(--text)', marginTop: '4px'}}>
+                            <div style={{display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '2px'}}>
+                              <strong>Contenido del kit ({group.asKit.items.length} pzas.)</strong>
+                              {renderOriginCatalog(group.asKit.catalogId)}
+                            </div>
+                            <div>
+                              {group.asKit.items
+                                .map((it) => `${it.code} (${it.description} ×${it.qty})`)
+                                .join(' · ')}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Comparativa: tabla en escritorio + tarjetas compactas sin scroll lateral en móvil */}
+                    {group.occurrences.length > 0 ? (
+                      <>
+                        <div className="cmp-table-wrap cmp-desktop-only" style={{marginTop: '10px'}}>
+                          <table className="cmp-table" aria-label={`Comparativa de ${group.code} por catálogo`}>
+                            <thead>
+                              <tr>
+                                <th>Catálogo</th>
+                                <th>Lámina</th>
+                                <th className="col-center">Globo</th>
+                                <th className="col-center">PET</th>
+                                <th className="col-center">CNG</th>
+                                <th className="col-center">LPG</th>
+                                <th>Notas</th>
+                                <th className="col-right">Acciones</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {group.occurrences.map((occ, idx) => {
+                                const sm = SEGMENT_META[occ.catalog.segment];
+                                const metaLine = [occ.catalog.brand, occ.catalog.revision]
+                                  .filter(Boolean)
+                                  .join(' · ');
+                                const isLpg = Boolean(occ.entry.lpgOnly);
+                                return (
+                                  <tr
+                                    key={`${occ.catalog.id}-${occ.plate.id}-${occ.entry.figNo}-${idx}`}
+                                    className={isLpg ? 'is-lpg' : undefined}
+                                  >
+                                    <td className="cmp-cat-cell">
+                                      <div className="cmp-cat-name">{occ.catalog.name}</div>
+                                      <div className="cmp-cat-meta">
+                                        <span style={{color: sm.hex, fontWeight: 800}}>{sm.label}</span>
+                                        {metaLine && (
+                                          <>
+                                            <span>·</span>
+                                            <span>{metaLine}</span>
+                                          </>
+                                        )}
+                                      </div>
+                                    </td>
+                                    <td className="cmp-plate-cell">
+                                      <span className="mono cmp-plate-no">Lám. {occ.plate.plateNo}</span>
+                                      <span className="cmp-plate-title">{occ.plate.titleEs}</span>
+                                    </td>
+                                    <td className="col-center mono tabular-nums">
+                                      {occ.entry.figNo ? `#${occ.entry.figNo}` : '—'}
+                                    </td>
+                                    <td className="col-center mono tabular-nums">
+                                      {formatQtyCell(occ.entry.qty?.pet)}
+                                    </td>
+                                    <td className="col-center mono tabular-nums">
+                                      {formatQtyCell(occ.entry.qty?.cng)}
+                                    </td>
+                                    <td className={`col-center mono tabular-nums${isLpg ? ' lpg-cell' : ''}`}>
+                                      {formatQtyCell(occ.entry.qty?.lpg)}
+                                    </td>
+                                    <td className="cmp-notes-cell">
+                                      {occ.entry.notes ? occ.entry.notes : '—'}
+                                    </td>
+                                    <td className="col-right cmp-actions-cell">
+                                      <div className="cmp-actions">
+                                        <button
+                                          type="button"
+                                          className="btn btn-pri btn-sm"
+                                          onClick={() => onOpenOccurrence(occ, group)}
+                                        >
+                                          Ver lámina
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-sec btn-sm"
+                                          onClick={() => onExportOccurrence(occ, group)}
+                                        >
+                                          Ficha HD
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div className="cmp-mobile-only" style={{marginTop: '10px'}}>
+                          {group.occurrences.map((occ, idx) => {
+                            const sm = SEGMENT_META[occ.catalog.segment];
+                            const isLpg = Boolean(occ.entry.lpgOnly);
+                            const qtyParts = [
+                              isQtyActive(occ.entry.qty?.pet) ? `PET: ${String(occ.entry.qty.pet).trim()}` : '',
+                              isQtyActive(occ.entry.qty?.cng) ? `CNG: ${String(occ.entry.qty.cng).trim()}` : '',
+                              isQtyActive(occ.entry.qty?.lpg) ? `LPG: ${String(occ.entry.qty.lpg).trim()}` : '',
+                            ].filter(Boolean);
+                            return (
+                              <div
+                                key={`m-${occ.catalog.id}-${occ.plate.id}-${occ.entry.figNo}-${idx}`}
+                                className={`cmp-m-card${isLpg ? ' is-lpg' : ''}`}
+                              >
+                                <div className="cmp-m-top">
+                                  <div className="cmp-cat-name">{occ.catalog.name}</div>
+                                  <span style={{color: sm.hex, fontWeight: 800, fontSize: '11.5px', flexShrink: 0}}>
+                                    {sm.label}
+                                  </span>
+                                </div>
+                                <div className="cmp-m-plate">
+                                  <span className="mono cmp-plate-no">Lám. {occ.plate.plateNo}</span>
+                                  <span>{occ.plate.titleEs}</span>
+                                </div>
+                                <div className="cmp-m-meta mono tabular-nums">
+                                  {occ.entry.figNo ? <span>Globo #{occ.entry.figNo}</span> : null}
+                                  {qtyParts.length > 0 && <span>{qtyParts.join(' · ')}</span>}
+                                </div>
+                                {occ.entry.notes && (
+                                  <div className="cmp-notes-cell" style={{maxWidth: 'none', marginTop: '2px'}}>
+                                    {occ.entry.notes}
+                                  </div>
+                                )}
+                                <div className="cmp-m-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-pri btn-sm"
+                                    style={{flex: 1}}
+                                    onClick={() => onOpenOccurrence(occ, group)}
+                                  >
+                                    Ver lámina
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sec btn-sm"
+                                    style={{flex: 1}}
+                                    onClick={() => onExportOccurrence(occ, group)}
+                                  >
+                                    Ficha HD
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="subcard" style={{marginTop: '10px', marginBottom: 0, fontSize: '12px', color: 'var(--muted)'}}>
+                        Referencia exclusiva de{' '}
+                        {group.asKit || group.inKits.length > 0 ? 'Kit List' : 'Amendment Sheet'} (usa los enlaces de kit o reemplazo arriba para navegar).
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
