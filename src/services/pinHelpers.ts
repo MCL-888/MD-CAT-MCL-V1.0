@@ -3,11 +3,11 @@ import {isQtyActive, normalizePartCode, stripLeadingZeros} from './searchLogic';
 
 export const PIN_PALETTE = [
   '#DC2626', // rojo intenso
-  '#0B5ED7', // azul primario
+  '#0D9488', // verde azulado (3R)
   '#16A34A', // verde esmeralda
   '#D97706', // ámbar
   '#6D28D9', // morado
-  '#0096C7', // cian
+  '#2563EB', // azul contraste
 ] as const;
 
 export function getPinColor(index: number): string {

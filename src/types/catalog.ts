@@ -1,7 +1,26 @@
-export type Segment = '2R' | '3R' | '4R';
+export type Segment = '3R' | '4R';
 export type SegmentFilter = 'ALL' | Segment;
 export type FuelFilter = 'ALL' | 'PET' | 'CNG' | 'LPG_ONLY';
-export type ActiveTab = 'buscar' | 'catalogos' | 'visor' | 'ajustes';
+export type ActiveTab = 'buscar' | 'catalogos' | 'comparar' | 'visor' | 'ajustes';
+
+export type VehicleSystemId =
+  | 'glp_gnc'
+  | 'frenos'
+  | 'motor_enfriamiento'
+  | 'transmision_diferencial'
+  | 'combustible_aire'
+  | 'direccion_suspension'
+  | 'electrico_iluminacion'
+  | 'carroceria_cabina'
+  | 'chasis_soportes'
+  | 'herramientas_accesorios';
+
+export interface VehicleSystemMeta {
+  id: VehicleSystemId;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
 
 export interface CatalogMeta {
   id: string;
@@ -148,34 +167,27 @@ export const SEGMENT_META: Record<
   Segment,
   {label: string; fullLabel: string; cardClass: string; badgeClass: string; hex: string}
 > = {
-  '2R': {
-    label: '2R',
-    fullLabel: '2 Ruedas',
-    cardClass: '',
-    badgeClass: 'b-info',
-    hex: '#0B5ED7',
-  },
   '3R': {
     label: '3R',
     fullLabel: '3 Ruedas',
     cardClass: 'cyan',
     badgeClass: 'b-cyan',
-    hex: '#0096C7',
+    hex: '#0D9488',
   },
   '4R': {
     label: '4R',
     fullLabel: '4 Ruedas',
     cardClass: 'green',
     badgeClass: 'b-ok',
-    hex: '#16A34A',
+    hex: '#15803D',
   },
 };
 
 export const TONE_HEX = {
-  primary: '#0B5ED7',
+  primary: '#15803D',
   green: '#16A34A',
   amber: '#D97706',
   red: '#DC2626',
-  cyan: '#0096C7',
+  cyan: '#0D9488',
   purple: '#6D28D9',
 } as const;

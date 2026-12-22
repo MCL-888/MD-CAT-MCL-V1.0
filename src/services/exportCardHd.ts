@@ -173,12 +173,12 @@ export async function renderTechnicalCardPng(
   ctx.scale(SCALE, SCALE);
 
   // Background
-  ctx.fillStyle = '#EEF2F7';
+  ctx.fillStyle = '#F1F6F3';
   ctx.fillRect(0, 0, W, totalH);
 
   // Main Card
   ctx.save();
-  ctx.shadowColor = 'rgba(9, 30, 58, 0.14)';
+  ctx.shadowColor = 'rgba(10, 46, 32, 0.14)';
   ctx.shadowBlur = 24;
   ctx.shadowOffsetY = 8;
   roundRect(ctx, CARD_X, OUTER, CARD_W, cardH, 20);
@@ -187,19 +187,19 @@ export async function renderTechnicalCardPng(
   ctx.restore();
 
   roundRect(ctx, CARD_X, OUTER, CARD_W, cardH, 20);
-  ctx.strokeStyle = '#CBD5E1';
+  ctx.strokeStyle = '#CBE0D4';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // --- Header Navy ---
+  // --- Header Forest Green ---
   const top = OUTER;
   roundRect(ctx, CARD_X, top, CARD_W, headerH, [20, 20, 0, 0]);
-  ctx.fillStyle = '#091E3A';
+  ctx.fillStyle = '#0A2E20';
   ctx.fill();
 
   const grad = ctx.createLinearGradient(IX, top + 24, IX + 58, top + 82);
-  grad.addColorStop(0, '#0B5ED7');
-  grad.addColorStop(1, '#00B4D8');
+  grad.addColorStop(0, '#15803D');
+  grad.addColorStop(1, '#10B981');
   roundRect(ctx, IX, top + 26, 58, 58, 14);
   ctx.fillStyle = grad;
   ctx.fill();
@@ -211,7 +211,7 @@ export async function renderTechnicalCardPng(
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = '#38BDF8';
+  ctx.fillStyle = '#34D399';
   ctx.font = `800 12px ${FONT_BODY}`;
   ctx.fillText('REFACCIONES MD  ·  MD CATÁLOGOS', IX + 74, top + 34);
 
@@ -219,7 +219,7 @@ export async function renderTechnicalCardPng(
   ctx.font = `800 27px ${FONT_HEAD}`;
   ctx.fillText('FICHA TÉCNICA DE REFACCIÓN', IX + 74, top + 64);
 
-  ctx.fillStyle = '#CBD5E1';
+  ctx.fillStyle = '#D1FAE5';
   ctx.font = `500 14px ${FONT_BODY}`;
   ctx.fillText(`${catalog.name}  ·  Lámina ${plate.plateNo} — ${plate.titleEs}`, IX + 74, top + 88);
 
@@ -247,10 +247,10 @@ export async function renderTechnicalCardPng(
   roundRect(ctx, dx, top + 60, dw, 26, 8);
   ctx.fillStyle = 'rgba(255,255,255,0.12)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(186,230,253,0.45)';
+  ctx.strokeStyle = 'rgba(110,231,183,0.45)';
   ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.fillStyle = '#E0F2FE';
+  ctx.fillStyle = '#DCFCE7';
   ctx.fillText(dateStr, dx + dw / 2, top + 73.5);
   ctx.textBaseline = 'alphabetic';
 
@@ -260,7 +260,7 @@ export async function renderTechnicalCardPng(
   roundRect(ctx, IX, y, IW, diagFrameH, 14);
   ctx.fillStyle = '#FFFFFF';
   ctx.fill();
-  ctx.strokeStyle = '#D8E2EE';
+  ctx.strokeStyle = '#CBE0D4';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
@@ -283,13 +283,13 @@ export async function renderTechnicalCardPng(
           drawY: imgY,
           drawW: dwImg,
           drawH: dhImg,
-          color: matchingPin.color || (isLpgOnly ? TONE_HEX.red : '#0B5ED7'),
+          color: matchingPin.color || (isLpgOnly ? TONE_HEX.red : '#15803D'),
           scale: 0.78,
         });
       }
     }
   } else {
-    ctx.fillStyle = '#5A6E89';
+    ctx.fillStyle = '#4B6B5B';
     ctx.font = `600 16px ${FONT_BODY}`;
     ctx.textAlign = 'center';
     ctx.fillText('Diagrama no disponible sin conexión', IX + IW / 2, y + diagFrameH / 2);
@@ -301,7 +301,7 @@ export async function renderTechnicalCardPng(
     ctx.font = `800 13px ${FONT_BODY}`;
     const fw = ctx.measureText(figBadge).width + 24;
     roundRect(ctx, IX + 14, y + 14, fw, 30, 15);
-    ctx.fillStyle = isLpgOnly ? TONE_HEX.red : '#091E3A';
+    ctx.fillStyle = isLpgOnly ? TONE_HEX.red : '#0A2E20';
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'center';
@@ -313,9 +313,9 @@ export async function renderTechnicalCardPng(
 
   // --- Spec Hero Block ---
   roundRect(ctx, IX, y, IW, specBoxH, 14);
-  ctx.fillStyle = isLpgOnly ? '#FEF2F2' : '#F6F8FB';
+  ctx.fillStyle = isLpgOnly ? '#FEF2F2' : '#F6FAF7';
   ctx.fill();
-  ctx.strokeStyle = isLpgOnly ? '#FCA5A5' : '#D8E2EE';
+  ctx.strokeStyle = isLpgOnly ? '#FCA5A5' : '#CBE0D4';
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
@@ -324,22 +324,22 @@ export async function renderTechnicalCardPng(
   ctx.fill();
 
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#5A6E89';
+  ctx.fillStyle = '#4B6B5B';
   ctx.font = `800 11px ${FONT_BODY}`;
   ctx.fillText('CÓDIGO DE PIEZA', IX + 22, y + 22);
 
-  ctx.fillStyle = isLpgOnly ? TONE_HEX.red : '#091E3A';
+  ctx.fillStyle = isLpgOnly ? TONE_HEX.red : '#0A2E20';
   ctx.font = `800 31px ${FONT_MONO}`;
   ctx.fillText(entry.code, IX + 22, y + 54);
 
   let dy = y + 80;
-  ctx.fillStyle = '#10223B';
+  ctx.fillStyle = '#0F261C';
   ctx.font = `700 20px ${FONT_BODY}`;
   for (const ln of esLines) {
     ctx.fillText(ln, IX + 22, dy);
     dy += 25;
   }
-  ctx.fillStyle = '#5A6E89';
+  ctx.fillStyle = '#4B6B5B';
   ctx.font = `500 14.5px ${FONT_BODY}`;
   for (const ln of enLines) {
     ctx.fillText(ln, IX + 22, dy - 2);
@@ -349,7 +349,7 @@ export async function renderTechnicalCardPng(
   // Right side: Fuel chips
   const fxRight = IX + IW - 22;
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#5A6E89';
+  ctx.fillStyle = '#4B6B5B';
   ctx.font = `800 10.5px ${FONT_BODY}`;
   ctx.fillText('COMBUSTIBLE / CANT.', fxRight, y + 22);
 
@@ -357,8 +357,8 @@ export async function renderTechnicalCardPng(
     {
       label: `PET: ${isQtyActive(entry.qty.pet) ? entry.qty.pet : '—'}`,
       active: isQtyActive(entry.qty.pet),
-      bg: '#E0F2FE',
-      fg: '#0847A6',
+      bg: '#CCFBF1',
+      fg: '#0F766E',
     },
     {
       label: `CNG: ${isQtyActive(entry.qty.cng) ? entry.qty.cng : '—'}`,
@@ -379,9 +379,9 @@ export async function renderTechnicalCardPng(
     ctx.font = `800 12px ${FONT_BODY}`;
     const chipW = Math.max(92, ctx.measureText(fl.label).width + 20);
     roundRect(ctx, fxRight - chipW, fy, chipW, 24, 12);
-    ctx.fillStyle = fl.active ? fl.bg : '#E2E8F0';
+    ctx.fillStyle = fl.active ? fl.bg : '#E4EFE8';
     ctx.fill();
-    ctx.fillStyle = fl.active ? fl.fg : '#64748B';
+    ctx.fillStyle = fl.active ? fl.fg : '#4B6B5B';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(fl.label, fxRight - chipW / 2, fy + 12.5);
@@ -395,12 +395,12 @@ export async function renderTechnicalCardPng(
   roundRect(ctx, IX, y, IW, compatH, 12);
   ctx.fillStyle = '#FFFFFF';
   ctx.fill();
-  ctx.strokeStyle = '#D8E2EE';
+  ctx.strokeStyle = '#CBE0D4';
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
   roundRect(ctx, IX, y, IW, 34, [12, 12, 0, 0]);
-  ctx.fillStyle = '#091E3A';
+  ctx.fillStyle = '#0A2E20';
   ctx.fill();
   ctx.textAlign = 'left';
   ctx.fillStyle = '#FFFFFF';
@@ -423,19 +423,19 @@ export async function renderTechnicalCardPng(
     ctx.fillText(sm.label, IX + 32, cy + 0.5);
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#10223B';
+    ctx.fillStyle = '#0F261C';
     ctx.font = `700 13px ${FONT_BODY}`;
     ctx.fillText(`${occ.catalog.name}  —  Lám. ${occ.plate.plateNo}: ${occ.plate.titleEs}`, IX + 60, cy + 1);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#5A6E89';
+    ctx.fillStyle = '#4B6B5B';
     ctx.font = `700 12px ${FONT_MONO}`;
     ctx.fillText(occ.entry.figNo ? `Globo ${occ.entry.figNo}` : '', IX + IW - 14, cy + 1);
     cy += 26;
   }
   if (compatList.length > 6) {
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#5A6E89';
+    ctx.fillStyle = '#4B6B5B';
     ctx.font = `600 12px ${FONT_BODY}`;
     ctx.fillText(`+ ${compatList.length - 6} coincidencias adicionales en índice`, IX + 14, cy);
   }
@@ -509,20 +509,20 @@ export async function renderTechnicalCardPng(
   // --- Technical Note ---
   if (noteH) {
     roundRect(ctx, IX, y, IW, noteH, 10);
-    ctx.fillStyle = '#F1F5F9';
+    ctx.fillStyle = '#F1F6F3';
     ctx.fill();
-    ctx.strokeStyle = '#CBD5E1';
+    ctx.strokeStyle = '#CBE0D4';
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#1F4334';
     ctx.font = `600 12.5px ${FONT_BODY}`;
     noteLines.forEach((ln, i) => ctx.fillText(ln, IX + 14, y + 22 + i * 18));
     y += noteH + 12;
   }
 
   // --- Footer ---
-  ctx.strokeStyle = '#D8E2EE';
+  ctx.strokeStyle = '#CBE0D4';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(IX, y + 6);
@@ -530,7 +530,7 @@ export async function renderTechnicalCardPng(
   ctx.stroke();
 
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#5A6E89';
+  ctx.fillStyle = '#4B6B5B';
   ctx.font = `700 12px ${FONT_BODY}`;
   ctx.fillText('MD Catálogos · Refacciones MD', IX, y + 28);
 

@@ -8,6 +8,9 @@ import {TopBar} from './components/TopBar';
 const CatalogBrowser = lazy(() =>
   import('./components/CatalogBrowser').then((m) => ({default: m.CatalogBrowser})),
 );
+const CompareView = lazy(() =>
+  import('./components/CompareView').then((m) => ({default: m.CompareView})),
+);
 const HdCardModal = lazy(() =>
   import('./components/HdCardModal').then((m) => ({default: m.HdCardModal})),
 );
@@ -34,6 +37,7 @@ import {renderTechnicalCardPng} from './services/exportCardHd';
 import {
   buildLookupMaps,
   buildPartGroupForCode,
+  countUnsupported2RCatalogs,
   parseCodeFromQueryString,
   validateMasterIndex,
 } from './services/searchLogic';
@@ -88,7 +92,7 @@ export default function App() {
   const [selectedCatalogId, setSelectedCatalogId] = useState<string>('');
   const [activePlateId, setActivePlateId] = useState<string>('');
   const [highlightCode, setHighlightCode] = useState<string>('');
-  const [viewerOrigin, setViewerOrigin] = useState<'buscar' | 'catalogos'>('catalogos');
+  const [viewerOrigin, setViewerOrigin] = useState<'buscar' | 'catalogos' | 'comparar'>('catalogos');
 
   // HD export modal & toast
   const [cardPreview, setCardPreview] = useState<{
@@ -245,12 +249,18 @@ export default function App() {
     async (file: File) => {
       try {
         const text = await file.text();
-        const parsed = validateMasterIndex(JSON.parse(text));
+        const raw = JSON.parse(text);
+        const dropped2R = countUnsupported2RCatalogs(raw);
+        const parsed = validateMasterIndex(raw);
         await saveMasterIndex(parsed);
         setIndex(parsed);
         setSelectedCatalogId('');
         setIndexError('');
-        notify(`Importado: ${parsed.catalogs.length} catálogos y ${parsed.parts.length} piezas`);
+        const suffix =
+          dropped2R > 0
+            ? ` (se omitieron ${dropped2R} ${dropped2R === 1 ? 'catálogo' : 'catálogos'} 2R)`
+            : '';
+        notify(`Importado: ${parsed.catalogs.length} catálogos y ${parsed.parts.length} piezas${suffix}`);
       } catch (err: any) {
         notify(`JSON inválido: ${err?.message || 'no se pudo importar'}`);
       }
@@ -343,12 +353,15 @@ export default function App() {
     offlineAbortRef.current?.abort();
   }, []);
 
-  const handleOpenOccurrence = useCallback((occ: PartOccurrence) => {
-    setActivePlateId(occ.plate.id);
-    setHighlightCode(occ.entry.code);
-    setViewerOrigin('buscar');
-    setActiveTab('visor');
-  }, []);
+  const handleOpenOccurrence = useCallback(
+    (occ: PartOccurrence, origin: 'buscar' | 'comparar' = 'buscar') => {
+      setActivePlateId(occ.plate.id);
+      setHighlightCode(occ.entry.code);
+      setViewerOrigin(origin);
+      setActiveTab('visor');
+    },
+    [],
+  );
 
   const handleOpenPlate = useCallback((catalog: CatalogMeta, plate: PlateInfo) => {
     setSelectedCatalogId(catalog.id);
@@ -494,7 +507,7 @@ export default function App() {
                   onToggleReplacements={() => setOnlyReplacements((v) => !v)}
                   onlyKits={onlyKits}
                   onToggleKits={() => setOnlyKits((v) => !v)}
-                  onOpenOccurrence={handleOpenOccurrence}
+                  onOpenOccurrence={(occ) => handleOpenOccurrence(occ, 'buscar')}
                   onExportOccurrence={(occ, grp) =>
                     void handleExportCard(occ.entry, occ.catalog, occ.plate, grp)
                   }
@@ -503,6 +516,7 @@ export default function App() {
                     setQuery(code);
                     setActiveTab('buscar');
                   }}
+                  onNotify={notify}
                 />
               )}
 
@@ -528,6 +542,30 @@ export default function App() {
                     offlineDownload={offlineDownload}
                     onDownloadAllOffline={() => void handleDownloadAllOffline()}
                     onCancelOfflineDownload={handleCancelOfflineDownload}
+                  />
+                </Suspense>
+              )}
+
+              {activeTab === 'comparar' && (
+                <Suspense
+                  fallback={
+                    <div className="page-container">
+                      <div className="card">
+                        <div className="skeleton" style={{height: '22px', width: '52%', marginBottom: '10px'}} />
+                        <div className="skeleton" style={{height: '240px', width: '100%'}} />
+                      </div>
+                    </div>
+                  }
+                >
+                  <CompareView
+                    index={index}
+                    maps={maps}
+                    onOpenOccurrence={(occ, origin) => handleOpenOccurrence(occ, origin)}
+                    onSearchCode={(code) => {
+                      setQuery(code);
+                      setActiveTab('buscar');
+                    }}
+                    onNotify={notify}
                   />
                 </Suspense>
               )}
@@ -563,10 +601,18 @@ export default function App() {
                         void handleExportCard(entry, activeCatalog, activePlate, grp, diagramUrl, currentPins);
                       }
                     }}
-                    backLabel={viewerOrigin === 'buscar' ? 'Volver a resultados' : 'Volver a láminas'}
+                    backLabel={
+                      viewerOrigin === 'buscar'
+                        ? 'Volver a resultados'
+                        : viewerOrigin === 'comparar'
+                          ? 'Volver a comparar'
+                          : 'Volver a láminas'
+                    }
                     onBackToCatalogs={() => {
                       if (viewerOrigin === 'buscar') {
                         setActiveTab('buscar');
+                      } else if (viewerOrigin === 'comparar') {
+                        setActiveTab('comparar');
                       } else {
                         if (activeCatalog && !selectedCatalogId) {
                           setSelectedCatalogId(activeCatalog.id);

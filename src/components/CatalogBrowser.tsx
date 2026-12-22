@@ -20,10 +20,16 @@ interface CatalogBrowserProps {
 
 const SEG_OPTIONS: {id: SegmentFilter; label: string}[] = [
   {id: 'ALL', label: 'Todos'},
-  {id: '2R', label: '2R'},
   {id: '3R', label: '3R'},
   {id: '4R', label: '4R'},
 ];
+
+const GRAPHIC_FALLBACK_CATALOG_IDS = new Set([
+  're_175_4s_petrol_cng_lpg_2010',
+  'qute_lhd_mexico_00bf182d',
+  're_4s_petrol_00aastzz_motodrive',
+  'maxima_z_petrol_00ays1zz',
+]);
 
 const CatalogCoverCard: React.FC<{
   catalog: CatalogMeta;
@@ -31,17 +37,18 @@ const CatalogCoverCard: React.FC<{
   offlineCachedCount: number;
   onOpen: () => void;
 }> = React.memo(({catalog, catalogBaseUrl, offlineCachedCount, onOpen}) => {
+  const forceGraphicFallback = GRAPHIC_FALLBACK_CATALOG_IDS.has(catalog.id);
   const [imgFailed, setImgFailed] = useState(false);
   const [cachedSrc, setCachedSrc] = useState<string>('');
-  const [checkedCache, setCheckedCache] = useState<boolean>(!catalog.coverPath);
+  const [checkedCache, setCheckedCache] = useState<boolean>(forceGraphicFallback || !catalog.coverPath);
   const sm = SEGMENT_META[catalog.segment];
-  const hasRealCover = Boolean(catalog.coverPath) && !imgFailed;
-  const networkCoverUrl = catalog.coverPath
+  const hasRealCover = !forceGraphicFallback && Boolean(catalog.coverPath) && !imgFailed;
+  const networkCoverUrl = hasRealCover && catalog.coverPath
     ? resolveCatalogAssetUrl(catalogBaseUrl, catalog.coverPath)
     : '';
 
   useEffect(() => {
-    if (!catalog.coverPath) {
+    if (forceGraphicFallback || !catalog.coverPath) {
       setCheckedCache(true);
       return;
     }

@@ -8,6 +8,7 @@ import type {
 } from '../types/catalog';
 import {SEGMENT_META} from '../types/catalog';
 import {isQtyActive, type PrecomputedMaps, searchCatalogIndex} from '../services/searchLogic';
+import {CopyCodeButton} from './CopyCodeButton';
 
 interface SearchViewProps {
   index: MasterCatalogIndex;
@@ -26,11 +27,11 @@ interface SearchViewProps {
   onExportOccurrence: (occ: PartOccurrence, group: PartSearchGroup) => void;
   onBrowseCatalogs: () => void;
   onSelectQueryCode: (code: string) => void;
+  onNotify?: (msg: string) => void;
 }
 
 const SEG_TABS: {id: SegmentFilter; label: string}[] = [
   {id: 'ALL', label: 'Todos'},
-  {id: '2R', label: '2R'},
   {id: '3R', label: '3R'},
   {id: '4R', label: '4R'},
 ];
@@ -48,7 +49,7 @@ function getCardAccentClass(group: PartSearchGroup): string {
   if (group.fuels.lpgOnly) return 'red';
   if (group.replacedBy.length > 0 || group.replaces.length > 0) return 'purple';
   if (group.inKits.length > 0 || group.asKit) return 'amber';
-  if (group.segmentCounts['4R'] > 0 && group.segmentCounts['3R'] === 0 && group.segmentCounts['2R'] === 0) {
+  if (group.segmentCounts['4R'] > 0 && group.segmentCounts['3R'] === 0) {
     return 'green';
   }
   if (group.segmentCounts['3R'] > 0) return 'cyan';
@@ -76,6 +77,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
   onExportOccurrence,
   onBrowseCatalogs,
   onSelectQueryCode,
+  onNotify,
 }) => {
   const deferredQuery = useDeferredValue(query);
   const hasFilters = Boolean(deferredQuery.trim()) || segment !== 'ALL' || fuel !== 'ALL' || onlyReplacements || onlyKits;
@@ -165,8 +167,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 height: '32px',
                 borderRadius: '50%',
                 border: 0,
-                background: '#E2E8F0',
-                color: '#091E3A',
+                background: '#DCEBE3',
+                color: '#0A2E20',
                 fontWeight: 800,
                 fontSize: '14px',
                 cursor: 'pointer',
@@ -349,7 +351,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     ]
                       .filter(Boolean)
                       .join(' · ');
-                const segSummary = (['2R', '3R', '4R'] as const)
+                const segSummary = (['3R', '4R'] as const)
                   .filter((seg) => group.segmentCounts[seg] > 0)
                   .map((seg) => `${seg}: ${group.segmentCounts[seg]}`)
                   .join(' · ');
@@ -361,7 +363,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   <article key={group.code} className={`card ${accentClass}`}>
                     <div className="result-head">
                       <div style={{minWidth: 0, flex: '1 1 260px'}}>
-                        <div style={{display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap'}}>
+                        <div style={{display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap'}}>
                           <span
                             className="mono"
                             style={{
@@ -372,6 +374,12 @@ export const SearchView: React.FC<SearchViewProps> = ({
                           >
                             {group.code}
                           </span>
+                          <CopyCodeButton
+                            code={group.code}
+                            onNotify={onNotify}
+                            size="sm"
+                            showLabel
+                          />
                           {group.fuels.lpgOnly && <span className="badge b-err">Solo GLP</span>}
                           {!group.fuels.lpgOnly && fuelSummary && (
                             <span className="result-inline-meta">{fuelSummary}</span>

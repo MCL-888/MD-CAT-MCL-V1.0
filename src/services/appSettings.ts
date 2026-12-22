@@ -64,7 +64,7 @@ export function saveAppSettings(settings: AppSettings): void {
 export function applyTheme(theme: 'light' | 'dark'): void {
   document.documentElement.setAttribute('data-theme', theme);
   const meta = document.getElementById('metaThemeColor');
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#060E1C' : '#091E3A');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#061812' : '#0A2E20');
 }
 
 export async function hashPin(pin: string): Promise<string> {

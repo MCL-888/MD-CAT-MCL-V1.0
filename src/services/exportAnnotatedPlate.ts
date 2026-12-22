@@ -72,17 +72,17 @@ export async function renderAnnotatedPlatePng(params: {
   ctx.fillRect(0, 0, canvasW, canvasH);
 
   // Header bar
-  ctx.fillStyle = '#091E3A';
+  ctx.fillStyle = '#0A2E20';
   ctx.fillRect(0, 0, canvasW, headerH);
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '800 30px Barlow Semi Condensed, system-ui, sans-serif';
   ctx.fillText(`MD CATÁLOGOS  ·  ${catalog.name}`, pad, 42);
-  ctx.fillStyle = '#93C5FD';
+  ctx.fillStyle = '#6EE7B7';
   ctx.font = '600 20px Barlow, system-ui, sans-serif';
   ctx.fillText(`Lámina ${plate.plateNo} — ${plate.titleEs}`, pad, 72);
 
   // Diagram border & image
-  ctx.strokeStyle = '#D8E2EE';
+  ctx.strokeStyle = '#CBE0D4';
   ctx.lineWidth = 2;
   ctx.strokeRect(drawX - 1, drawY - 1, drawW + 2, drawH + 2);
   ctx.drawImage(img, drawX, drawY, drawW, drawH);
@@ -100,14 +100,14 @@ export async function renderAnnotatedPlatePng(params: {
   // Legend list of selected codes
   if (selectedParts.length > 0) {
     let ly = drawY + drawH + 28;
-    ctx.fillStyle = '#F6F8FB';
-    ctx.strokeStyle = '#D8E2EE';
+    ctx.fillStyle = '#F6FAF7';
+    ctx.strokeStyle = '#CBE0D4';
     ctx.lineWidth = 1.5;
     drawRoundedRect(ctx, pad, ly, innerW, legendHeaderH + selectedParts.length * rowH + 8, 12);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#091E3A';
+    ctx.fillStyle = '#0A2E20';
     ctx.font = '800 18px Barlow Semi Condensed, system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -117,10 +117,10 @@ export async function renderAnnotatedPlatePng(params: {
     for (let i = 0; i < selectedParts.length; i++) {
       const part = selectedParts[i];
       const ry = ly + i * rowH;
-      const color = colorByCode.get(part.code) || '#0B5ED7';
+      const color = colorByCode.get(part.code) || '#15803D';
 
       if (i > 0) {
-        ctx.strokeStyle = '#E2E8F0';
+        ctx.strokeStyle = '#DCEBE3';
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(pad + 14, ry);
@@ -140,12 +140,12 @@ export async function renderAnnotatedPlatePng(params: {
 
       // Part code
       ctx.textAlign = 'left';
-      ctx.fillStyle = part.lpgOnly ? '#DC2626' : '#10223B';
+      ctx.fillStyle = part.lpgOnly ? '#DC2626' : '#0F261C';
       ctx.font = '800 16px ui-monospace, Menlo, monospace';
       ctx.fillText(part.code, pad + 82, ry + 19.5);
 
       // Description
-      ctx.fillStyle = '#1E293B';
+      ctx.fillStyle = '#1F4334';
       ctx.font = '600 15px Barlow, system-ui, sans-serif';
       const desc = (part.descEs || part.descEn).slice(0, 68);
       ctx.fillText(desc, pad + 220, ry + 19.5);
@@ -156,7 +156,7 @@ export async function renderAnnotatedPlatePng(params: {
       if (isQtyActive(part.qty.cng)) qParts.push(`CNG:${part.qty.cng}`);
       if (isQtyActive(part.qty.lpg)) qParts.push(`LPG:${part.qty.lpg}`);
       ctx.textAlign = 'right';
-      ctx.fillStyle = part.lpgOnly ? '#DC2626' : '#475569';
+      ctx.fillStyle = part.lpgOnly ? '#DC2626' : '#4B6B5B';
       ctx.font = '700 14px ui-monospace, Menlo, monospace';
       ctx.fillText(qParts.join('  ') || '—', pad + innerW - 18, ry + 19.5);
     }

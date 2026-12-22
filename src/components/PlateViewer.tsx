@@ -21,6 +21,8 @@ import {
   upsertPlatePin,
 } from '../services/pinHelpers';
 import {isQtyActive, normalizePartCode, stripLeadingZeros} from '../services/searchLogic';
+import {copyTextToClipboard} from '../services/clipboard';
+import {CopyCodeButton} from './CopyCodeButton';
 
 interface PlateViewerProps {
   catalog: CatalogMeta | null;
@@ -345,10 +347,10 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
   const handleCopyList = async () => {
     if (selectedParts.length === 0) return;
     const text = formatSelectionSummaryText(catalog.name, plate.plateNo, plate.titleEs, selectedParts);
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
       onNotify?.(`Copiados ${selectedParts.length} códigos al portapapeles.`);
-    } catch {
+    } else {
       onNotify?.('No se pudo copiar automáticamente.');
     }
   };
@@ -876,7 +878,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
         {selectedParts.length > 0 && (
           <div className="sel-chips-row">
             {selectedParts.map((part) => {
-              const color = colorByCode.get(part.code) || '#0B5ED7';
+              const color = colorByCode.get(part.code) || '#15803D';
               const isPinned = pins.some((pin) => codesMatch(pin.code, part.code));
               const isTarget = pinMode && codesMatch(activePinTarget, part.code);
               return (
@@ -1027,7 +1029,10 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
                       )}
                     </td>
                     <td className="mono code-cell" style={{fontWeight: 800, whiteSpace: 'nowrap'}}>
-                      {part.code}
+                      <div className="code-copy-cell">
+                        <span>{part.code}</span>
+                        <CopyCodeButton code={part.code} onNotify={onNotify} size="xs" />
+                      </div>
                     </td>
                     <td>
                       <div style={{fontWeight: 600, color: 'var(--text)'}}>{part.descEs}</div>

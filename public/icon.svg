@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
     <radialGradient id="bgGlow" cx="50%" cy="22%" r="75%">
-      <stop offset="0%" stop-color="#14325C" />
-      <stop offset="65%" stop-color="#091E3A" />
-      <stop offset="100%" stop-color="#061428" />
+      <stop offset="0%" stop-color="#14533C" />
+      <stop offset="65%" stop-color="#0A2E20" />
+      <stop offset="100%" stop-color="#061812" />
     </radialGradient>
     <linearGradient id="badgeGrad" x1="10%" y1="5%" x2="90%" y2="95%">
-      <stop offset="0%" stop-color="#0B5ED7" />
-      <stop offset="100%" stop-color="#00B4D8" />
+      <stop offset="0%" stop-color="#15803D" />
+      <stop offset="100%" stop-color="#10B981" />
     </linearGradient>
     <linearGradient id="hatRed" x1="15%" y1="10%" x2="85%" y2="95%">
       <stop offset="0%" stop-color="#F87171" />
@@ -30,11 +30,11 @@
     </radialGradient>
   </defs>
 
-  <!-- Fondo marino navideño -->
+  <!-- Fondo verde bosque navideño -->
   <rect width="512" height="512" rx="112" fill="url(#bgGlow)" />
 
   <!-- Destellos sutiles navideños -->
-  <g fill="#E0F2FE" opacity="0.72">
+  <g fill="#DCFCE7" opacity="0.72">
     <circle cx="72" cy="78" r="4" />
     <circle cx="436" cy="88" r="5" />
     <circle cx="456" cy="146" r="3" />
@@ -42,10 +42,10 @@
     <circle cx="448" cy="422" r="4" />
   </g>
   <path d="M402 52 L406 64 L418 68 L406 72 L402 84 L398 72 L386 68 L398 64 Z" fill="#FDE047" opacity="0.92" />
-  <path d="M96 426 L99 435 L108 438 L99 441 L96 450 L93 441 L84 438 L93 435 Z" fill="#7DD3FC" opacity="0.8" />
+  <path d="M96 426 L99 435 L108 438 L99 441 L96 450 L93 441 L84 438 L93 435 Z" fill="#6EE7B7" opacity="0.85" />
 
   <!-- Emblema MD -->
-  <rect x="86" y="130" width="340" height="320" rx="74" fill="rgba(2,8,20,0.42)" transform="translate(0,10)" />
+  <rect x="86" y="130" width="340" height="320" rx="74" fill="rgba(4,20,14,0.45)" transform="translate(0,10)" />
   <rect x="86" y="130" width="340" height="320" rx="74" fill="url(#badgeGrad)" stroke="rgba(255,255,255,0.22)" stroke-width="3" />
 
   <!-- Letras vectoriales MD -->

@@ -57,6 +57,13 @@ export function resolveIndexUrl(baseUrl: string): string {
   return `${resolveCatalogBaseUrl(clean)}catalog_index.json`;
 }
 
+export function countUnsupported2RCatalogs(data: unknown): number {
+  if (!data || typeof data !== 'object') return 0;
+  const obj = data as {catalogs?: Array<{segment?: string}>};
+  if (!Array.isArray(obj.catalogs)) return 0;
+  return obj.catalogs.filter((c) => c && c.segment === '2R').length;
+}
+
 export function validateMasterIndex(data: unknown): MasterCatalogIndex {
   if (!data || typeof data !== 'object') {
     throw new Error('El archivo JSON no contiene un objeto válido.');
@@ -65,35 +72,48 @@ export function validateMasterIndex(data: unknown): MasterCatalogIndex {
   if (!Array.isArray(obj.catalogs) || !Array.isArray(obj.plates) || !Array.isArray(obj.parts)) {
     throw new Error('Faltan arreglos requeridos (catalogs, plates, parts) en catalog_index.json.');
   }
+  const allowedCatalogs = obj.catalogs.filter(
+    (c): c is CatalogMeta => Boolean(c) && (c.segment === '3R' || c.segment === '4R'),
+  );
+  const allowedCatalogIds = new Set(allowedCatalogs.map((c) => c.id));
+  const allowedPlates = obj.plates.filter((pl) => allowedCatalogIds.has(pl.catalogId));
+  const allowedPlateIds = new Set(allowedPlates.map((pl) => pl.id));
+
   return {
     schemaVersion: 1,
     generatedAt: typeof obj.generatedAt === 'string' ? obj.generatedAt : new Date().toISOString(),
-    catalogs: obj.catalogs,
-    plates: obj.plates,
-    parts: obj.parts.map((p) => ({
-      ...p,
-      code: normalizePartCode(p.code),
-      qty: p.qty || {},
-      lpgOnly:
-        typeof p.lpgOnly === 'boolean'
-          ? p.lpgOnly
-          : !isQtyActive(p.qty?.pet) && !isQtyActive(p.qty?.cng) && isQtyActive(p.qty?.lpg),
-    })),
+    catalogs: allowedCatalogs,
+    plates: allowedPlates,
+    parts: obj.parts
+      .filter((p) => allowedCatalogIds.has(p.catalogId) && allowedPlateIds.has(p.plateId))
+      .map((p) => ({
+        ...p,
+        code: normalizePartCode(p.code),
+        qty: p.qty || {},
+        lpgOnly:
+          typeof p.lpgOnly === 'boolean'
+            ? p.lpgOnly
+            : !isQtyActive(p.qty?.pet) && !isQtyActive(p.qty?.cng) && isQtyActive(p.qty?.lpg),
+      })),
     replacements: Array.isArray(obj.replacements)
-      ? obj.replacements.map((r) => ({
-          ...r,
-          oldCode: r.oldCode ? normalizePartCode(r.oldCode) : '',
-          newCode: r.newCode ? normalizePartCode(r.newCode) : '',
-        }))
+      ? obj.replacements
+          .filter((r) => allowedCatalogIds.has(r.catalogId))
+          .map((r) => ({
+            ...r,
+            oldCode: r.oldCode ? normalizePartCode(r.oldCode) : '',
+            newCode: r.newCode ? normalizePartCode(r.newCode) : '',
+          }))
       : [],
     kits: Array.isArray(obj.kits)
-      ? obj.kits.map((k) => ({
-          ...k,
-          kitCode: normalizePartCode(k.kitCode),
-          items: Array.isArray(k.items)
-            ? k.items.map((it) => ({...it, code: normalizePartCode(it.code)}))
-            : [],
-        }))
+      ? obj.kits
+          .filter((k) => allowedCatalogIds.has(k.catalogId))
+          .map((k) => ({
+            ...k,
+            kitCode: normalizePartCode(k.kitCode),
+            items: Array.isArray(k.items)
+              ? k.items.map((it) => ({...it, code: normalizePartCode(it.code)}))
+              : [],
+          }))
       : [],
   };
 }
@@ -131,9 +151,8 @@ export interface PrecomputedMaps {
 }
 
 const SEGMENT_ORDER: Record<Segment, number> = {
-  '2R': 0,
-  '3R': 1,
-  '4R': 2,
+  '3R': 0,
+  '4R': 1,
 };
 
 function parseLeadingNum(raw?: string): number {
@@ -345,7 +364,7 @@ export function getSegmentBreakdown(
   occurrences: PartOccurrence[],
 ): {catalogIds: string[]; segmentCounts: Record<Segment, number>} {
   const seenCatalogs = new Set<string>();
-  const segmentCounts: Record<Segment, number> = {'2R': 0, '3R': 0, '4R': 0};
+  const segmentCounts: Record<Segment, number> = {'3R': 0, '4R': 0};
   for (const occ of occurrences) {
     if (!seenCatalogs.has(occ.catalog.id)) {
       seenCatalogs.add(occ.catalog.id);
@@ -572,7 +591,6 @@ export function searchCatalogIndex(
             catalogCount: 1,
             totalCatalogCountAllSegments: allSegmentCatalogsByKey.get(kitKey)?.size || 1,
             segmentCounts: {
-              '2R': catalog.segment === '2R' ? 1 : 0,
               '3R': catalog.segment === '3R' ? 1 : 0,
               '4R': catalog.segment === '4R' ? 1 : 0,
             },
@@ -618,7 +636,6 @@ export function searchCatalogIndex(
               catalogCount: 1,
               totalCatalogCountAllSegments: allSegmentCatalogsByKey.get(itemKey)?.size || 1,
               segmentCounts: {
-                '2R': catalog.segment === '2R' ? 1 : 0,
                 '3R': catalog.segment === '3R' ? 1 : 0,
                 '4R': catalog.segment === '4R' ? 1 : 0,
               },
@@ -668,7 +685,6 @@ export function searchCatalogIndex(
               catalogCount: 1,
               totalCatalogCountAllSegments: allSegmentCatalogsByKey.get(repKey)?.size || 1,
               segmentCounts: {
-                '2R': catalog.segment === '2R' ? 1 : 0,
                 '3R': catalog.segment === '3R' ? 1 : 0,
                 '4R': catalog.segment === '4R' ? 1 : 0,
               },

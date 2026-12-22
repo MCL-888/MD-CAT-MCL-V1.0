@@ -50,7 +50,7 @@ export const PinLockGate: React.FC<PinLockGateProps> = ({
             <div className="head-font" style={{fontSize: '22px', fontWeight: 800, letterSpacing: '0.4px'}}>
               MD CATÁLOGOS
             </div>
-            <div style={{fontSize: '12.5px', color: '#93C5FD', fontWeight: 500}}>
+            <div style={{fontSize: '12.5px', color: '#6EE7B7', fontWeight: 500}}>
               Refacciones MD · Acceso protegido
             </div>
           </div>
