@@ -136,7 +136,20 @@ export function classifyPlateSystem(plate: Pick<PlateInfo, 'titleEs' | 'titleEn'
   return 'herramientas_accesorios';
 }
 
-export type CatalogPresetId = 'ALL_3R' | 'ALL_4R' | 'RE' | 'MAXIMA' | 'QUTE' | 'HAS_LPG';
+export type CatalogPresetId =
+  | 'ALL_2R'
+  | 'ALL_3R'
+  | 'ALL_4R'
+  | 'PULSAR'
+  | 'AVENGER'
+  | 'BOXER'
+  | 'DISCOVER'
+  | 'DOMINAR'
+  | 'PLATINA'
+  | 'RE'
+  | 'MAXIMA'
+  | 'QUTE'
+  | 'HAS_LPG';
 
 export function getCatalogLpgSet(index: MasterCatalogIndex): Set<string> {
   const lpgCatalogs = new Set<string>();
@@ -156,8 +169,15 @@ export function getCatalogIdsForPreset(
 ): string[] {
   return catalogs
     .filter((c) => {
+      if (preset === 'ALL_2R') return c.segment === '2R';
       if (preset === 'ALL_3R') return c.segment === '3R';
       if (preset === 'ALL_4R') return c.segment === '4R';
+      if (preset === 'PULSAR') return /pulsar|n160|n250|ns\s*200/i.test(c.name) || c.family === 'Pulsar';
+      if (preset === 'AVENGER') return /avenger/i.test(c.name) || c.family === 'Avenger';
+      if (preset === 'BOXER') return /boxer/i.test(c.name) || c.family === 'Boxer';
+      if (preset === 'DISCOVER') return /discover/i.test(c.name) || c.family === 'Discover';
+      if (preset === 'DOMINAR') return /dominar/i.test(c.name) || c.family === 'Dominar';
+      if (preset === 'PLATINA') return /platina|\bct\s*100/i.test(c.name) || c.family === 'Platina' || c.family === 'CT';
       if (preset === 'RE') return /\bre\b|torito/i.test(c.name);
       if (preset === 'MAXIMA') return /maxima/i.test(c.name);
       if (preset === 'QUTE') return /qute/i.test(c.name);
@@ -183,8 +203,13 @@ export function getShortCatalogLabel(catalog: CatalogMeta): string {
     re_205_petrol_cng_lpg_2012: 'RE 205 12',
   };
   if (map[catalog.id]) return map[catalog.id];
-  const cleaned = catalog.name.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
-  return cleaned.length > 14 ? `${cleaned.slice(0, 13)}…` : cleaned;
+  const cleaned = catalog.name
+    .replace(/\bBS\s*IV\b/gi, 'BS4')
+    .replace(/\bEXPORT\b/gi, 'EXP')
+    .replace(/\([^)]*\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > 15 ? `${cleaned.slice(0, 14)}…` : cleaned;
 }
 
 export interface SystemPartRef {

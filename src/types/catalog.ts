@@ -1,7 +1,8 @@
-export type Segment = '3R' | '4R';
+export type Segment = '2R' | '3R' | '4R';
 export type SegmentFilter = 'ALL' | Segment;
 export type FuelFilter = 'ALL' | 'PET' | 'CNG' | 'LPG_ONLY';
 export type ActiveTab = 'buscar' | 'catalogos' | 'comparar' | 'visor' | 'ajustes';
+export type AccentTheme = 'green' | 'blue';
 
 export type VehicleSystemId =
   | 'glp_gnc'
@@ -26,10 +27,12 @@ export interface CatalogMeta {
   id: string;
   name: string;
   segment: Segment;
+  family?: string;
   revision?: string;
   brand?: string;
   plateCount: number;
   partCount: number;
+  qtyColumns?: string[];
   sourceFile?: string;
   coverPath?: string;
   updatedAt: string;
@@ -46,13 +49,10 @@ export interface PlateInfo {
   height: number;
   pdfSpreadPages: number[];
   lpgRedCount?: number;
+  qtyColumns?: string[];
 }
 
-export interface PartQty {
-  pet?: string;
-  cng?: string;
-  lpg?: string;
-}
+export type PartQty = Record<string, string | undefined>;
 
 export interface PartEntry {
   code: string;
@@ -90,13 +90,30 @@ export interface KitDefinition {
 }
 
 export interface MasterCatalogIndex {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   generatedAt: string;
   catalogs: CatalogMeta[];
   plates: PlateInfo[];
   parts: PartEntry[];
   replacements: PartReplacement[];
   kits: KitDefinition[];
+}
+
+export interface CatalogManifestShard {
+  id: string;
+  label: string;
+  segments: Segment[];
+  path: string;
+  generatedAt: string;
+  catalogCount: number;
+  plateCount: number;
+  partCount: number;
+}
+
+export interface CatalogManifest {
+  schemaVersion: number;
+  generatedAt: string;
+  shards: CatalogManifestShard[];
 }
 
 export interface PartOccurrence {
@@ -177,6 +194,13 @@ export const SEGMENT_META: Record<
   Segment,
   {label: string; fullLabel: string; cardClass: string; badgeClass: string; hex: string}
 > = {
+  '2R': {
+    label: '2R',
+    fullLabel: '2 Ruedas',
+    cardClass: 'blue',
+    badgeClass: 'b-blue',
+    hex: '#0B5ED7',
+  },
   '3R': {
     label: '3R',
     fullLabel: '3 Ruedas',

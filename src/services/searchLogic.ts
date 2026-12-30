@@ -71,11 +71,78 @@ export function resolveIndexUrl(baseUrl: string): string {
   return `${resolveCatalogBaseUrl(clean)}catalog_index.json`;
 }
 
-export function countUnsupported2RCatalogs(data: unknown): number {
-  if (!data || typeof data !== 'object') return 0;
-  const obj = data as {catalogs?: Array<{segment?: string}>};
-  if (!Array.isArray(obj.catalogs)) return 0;
-  return obj.catalogs.filter((c) => c && c.segment === '2R').length;
+export function resolveManifestUrl(baseUrl: string): string {
+  const clean = String(baseUrl || '').trim() || './catalog-data/';
+  if (/\.json(\?.*)?$/i.test(clean)) {
+    return clean;
+  }
+  return `${resolveCatalogBaseUrl(clean)}catalog_manifest.json`;
+}
+
+export interface QtyDisplayEntry {
+  key: string;
+  label: string;
+  value: string;
+  active: boolean;
+  isLpg?: boolean;
+}
+
+const STANDARD_FUEL_LABELS: Record<string, string> = {
+  pet: 'PET',
+  cng: 'CNG',
+  lpg: 'LPG',
+};
+
+/**
+ * Returns normalized dynamic quantity columns for a plate/catalog.
+ * For 3R/4R catalogs without explicit qtyColumns, defaults to ['pet', 'cng', 'lpg'].
+ */
+export function getPlateQtyColumns(plate?: PlateInfo | null, catalog?: CatalogMeta | null): string[] {
+  if (plate?.qtyColumns && plate.qtyColumns.length > 0) return plate.qtyColumns;
+  if (catalog?.qtyColumns && catalog.qtyColumns.length > 0) return catalog.qtyColumns;
+  if (catalog?.segment === '2R') return ['Cant.'];
+  return ['pet', 'cng', 'lpg'];
+}
+
+export function formatQtyColumnLabel(colKey: string): string {
+  return STANDARD_FUEL_LABELS[colKey.toLowerCase()] || colKey;
+}
+
+/**
+ * Extracts active (or all) quantity entries for any part (3R/4R PET/CNG/LPG or 2R dynamic model variants).
+ */
+export function getPartQtyEntries(
+  entry: PartEntry,
+  options?: {onlyActive?: boolean; columns?: string[]},
+): QtyDisplayEntry[] {
+  const qty = entry.qty || {};
+  const onlyActive = options?.onlyActive ?? false;
+  const cols = options?.columns && options.columns.length > 0 ? options.columns : Object.keys(qty);
+  const out: QtyDisplayEntry[] = [];
+  for (const key of cols) {
+    const raw = qty[key];
+    const active = isQtyActive(raw);
+    if (onlyActive && !active) continue;
+    out.push({
+      key,
+      label: formatQtyColumnLabel(key),
+      value: active ? String(raw).trim() : '—',
+      active,
+      isLpg: key.toLowerCase() === 'lpg' && Boolean(entry.lpgOnly),
+    });
+  }
+  return out;
+}
+
+export function formatPartQtyInline(entry: PartEntry): string {
+  const active = getPartQtyEntries(entry, {onlyActive: true});
+  if (!active.length) return '';
+  return active.map((e) => `${e.label}: ${e.value}`).join(' · ');
+}
+
+export function countUnsupported2RCatalogs(_data: unknown): number {
+  // 2R is now natively supported
+  return 0;
 }
 
 export function validateMasterIndex(data: unknown): MasterCatalogIndex {
@@ -87,7 +154,10 @@ export function validateMasterIndex(data: unknown): MasterCatalogIndex {
     throw new Error('Faltan arreglos requeridos (catalogs, plates, parts) en catalog_index.json.');
   }
   const allowedCatalogs = obj.catalogs
-    .filter((c): c is CatalogMeta => Boolean(c) && (c.segment === '3R' || c.segment === '4R'))
+    .filter(
+      (c): c is CatalogMeta =>
+        Boolean(c) && (c.segment === '2R' || c.segment === '3R' || c.segment === '4R'),
+    )
     .map((c) => ({
       ...c,
       coverPath: c.coverPath ? sanitizeRelativeAssetPath(c.coverPath) || undefined : undefined,
@@ -140,6 +210,68 @@ export function validateMasterIndex(data: unknown): MasterCatalogIndex {
   };
 }
 
+/**
+ * Merges multiple validated index shards (e.g. 3R/4R + 2R + user-imported catalogs).
+ * Later shards override earlier ones with the same catalogId.
+ */
+export function mergeMasterIndexes(shards: MasterCatalogIndex[]): MasterCatalogIndex {
+  const catalogById = new Map<string, CatalogMeta>();
+  const platesByCat = new Map<string, PlateInfo[]>();
+  const partsByCat = new Map<string, PartEntry[]>();
+  const repsByCat = new Map<string, PartReplacement[]>();
+  const kitsByCat = new Map<string, KitDefinition[]>();
+  let latestDate = '';
+
+  for (const shard of shards) {
+    if (shard.generatedAt && shard.generatedAt > latestDate) {
+      latestDate = shard.generatedAt;
+    }
+    for (const c of shard.catalogs) {
+      catalogById.set(c.id, c);
+      platesByCat.set(c.id, []);
+      partsByCat.set(c.id, []);
+      repsByCat.set(c.id, []);
+      kitsByCat.set(c.id, []);
+    }
+    for (const pl of shard.plates) {
+      platesByCat.get(pl.catalogId)?.push(pl);
+    }
+    for (const pt of shard.parts) {
+      partsByCat.get(pt.catalogId)?.push(pt);
+    }
+    for (const rp of shard.replacements) {
+      repsByCat.get(rp.catalogId)?.push(rp);
+    }
+    for (const k of shard.kits) {
+      kitsByCat.get(k.catalogId)?.push(k);
+    }
+  }
+
+  const catalogs: CatalogMeta[] = [];
+  const plates: PlateInfo[] = [];
+  const parts: PartEntry[] = [];
+  const replacements: PartReplacement[] = [];
+  const kits: KitDefinition[] = [];
+
+  for (const [cid, cat] of catalogById.entries()) {
+    catalogs.push(cat);
+    plates.push(...(platesByCat.get(cid) || []));
+    parts.push(...(partsByCat.get(cid) || []));
+    replacements.push(...(repsByCat.get(cid) || []));
+    kits.push(...(kitsByCat.get(cid) || []));
+  }
+
+  return {
+    schemaVersion: 1,
+    generatedAt: latestDate || new Date().toISOString(),
+    catalogs,
+    plates,
+    parts,
+    replacements,
+    kits,
+  };
+}
+
 export interface SearchOptions {
   segment?: SegmentFilter;
   fuel?: FuelFilter;
@@ -173,8 +305,9 @@ export interface PrecomputedMaps {
 }
 
 const SEGMENT_ORDER: Record<Segment, number> = {
-  '3R': 0,
-  '4R': 1,
+  '2R': 0,
+  '3R': 1,
+  '4R': 2,
 };
 
 function parseLeadingNum(raw?: string): number {
@@ -461,7 +594,7 @@ export function getSegmentBreakdown(
   occurrences: PartOccurrence[],
 ): {catalogIds: string[]; segmentCounts: Record<Segment, number>} {
   const seenCatalogs = new Set<string>();
-  const segmentCounts: Record<Segment, number> = {'3R': 0, '4R': 0};
+  const segmentCounts: Record<Segment, number> = {'2R': 0, '3R': 0, '4R': 0};
   for (const occ of occurrences) {
     if (!seenCatalogs.has(occ.catalog.id)) {
       seenCatalogs.add(occ.catalog.id);
@@ -689,6 +822,7 @@ export function searchCatalogIndex(
             catalogCount: 1,
             totalCatalogCountAllSegments: allSegmentCatalogsByKey.get(kitKey)?.size || 1,
             segmentCounts: {
+              '2R': catalog.segment === '2R' ? 1 : 0,
               '3R': catalog.segment === '3R' ? 1 : 0,
               '4R': catalog.segment === '4R' ? 1 : 0,
             },
@@ -734,6 +868,7 @@ export function searchCatalogIndex(
               catalogCount: 1,
               totalCatalogCountAllSegments: allSegmentCatalogsByKey.get(itemKey)?.size || 1,
               segmentCounts: {
+                '2R': catalog.segment === '2R' ? 1 : 0,
                 '3R': catalog.segment === '3R' ? 1 : 0,
                 '4R': catalog.segment === '4R' ? 1 : 0,
               },
@@ -783,6 +918,7 @@ export function searchCatalogIndex(
               catalogCount: 1,
               totalCatalogCountAllSegments: allSegmentCatalogsByKey.get(repKey)?.size || 1,
               segmentCounts: {
+                '2R': catalog.segment === '2R' ? 1 : 0,
                 '3R': catalog.segment === '3R' ? 1 : 0,
                 '4R': catalog.segment === '4R' ? 1 : 0,
               },

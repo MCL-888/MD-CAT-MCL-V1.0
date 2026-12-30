@@ -8,7 +8,7 @@ import type {
 } from '../types/catalog';
 import {SEGMENT_META} from '../types/catalog';
 import {clearRecentSearches, loadRecentSearches, saveRecentSearch} from '../services/appSettings';
-import {isQtyActive, type PrecomputedMaps, searchCatalogIndex} from '../services/searchLogic';
+import {formatPartQtyInline, isQtyActive, type PrecomputedMaps, searchCatalogIndex} from '../services/searchLogic';
 import {CopyCodeButton} from './CopyCodeButton';
 
 interface SearchViewProps {
@@ -33,6 +33,7 @@ interface SearchViewProps {
 
 const SEG_TABS: {id: SegmentFilter; label: string}[] = [
   {id: 'ALL', label: 'Todos'},
+  {id: '2R', label: '2R'},
   {id: '3R', label: '3R'},
   {id: '4R', label: '4R'},
 ];
@@ -43,10 +44,14 @@ function getCardAccentClass(group: PartSearchGroup): string {
   if (group.fuels.lpgOnly) return 'red';
   if (group.replacedBy.length > 0 || group.replaces.length > 0) return 'purple';
   if (group.inKits.length > 0 || group.asKit) return 'amber';
-  if (group.segmentCounts['4R'] > 0 && group.segmentCounts['3R'] === 0) {
+  if (group.segmentCounts['2R'] > 0 && group.segmentCounts['3R'] === 0 && group.segmentCounts['4R'] === 0) {
+    return 'blue';
+  }
+  if (group.segmentCounts['4R'] > 0 && group.segmentCounts['3R'] === 0 && group.segmentCounts['2R'] === 0) {
     return 'green';
   }
   if (group.segmentCounts['3R'] > 0) return 'cyan';
+  if (group.segmentCounts['2R'] > 0) return 'blue';
   return '';
 }
 
@@ -270,14 +275,19 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 aria-selected={segment === t.id}
                 className={`seg-tab${
                   segment === t.id
-                    ? t.id === '3R'
-                      ? ' active-cyan'
-                      : t.id === '4R'
-                        ? ' active-green'
-                        : ' active'
+                    ? t.id === '2R'
+                      ? ' active-blue'
+                      : t.id === '3R'
+                        ? ' active-cyan'
+                        : t.id === '4R'
+                          ? ' active-green'
+                          : ' active'
                     : ''
                 }`}
-                onClick={() => onSegmentChange(t.id)}
+                onClick={() => {
+                  onSegmentChange(t.id);
+                  if (t.id === '2R' && fuel !== 'ALL') onFuelChange('ALL');
+                }}
               >
                 {t.label}
               </button>
@@ -285,34 +295,38 @@ export const SearchView: React.FC<SearchViewProps> = ({
           </div>
 
           <div className="chip-scroll">
-            <button
-              type="button"
-              className={`chip${fuel === 'ALL' ? ' active' : ''}`}
-              onClick={() => onFuelChange('ALL')}
-            >
-              Todo comb.
-            </button>
-            <button
-              type="button"
-              className={`chip${fuel === 'PET' ? ' active' : ''}`}
-              onClick={() => onFuelChange(fuel === 'PET' ? 'ALL' : 'PET')}
-            >
-              PET
-            </button>
-            <button
-              type="button"
-              className={`chip${fuel === 'CNG' ? ' active' : ''}`}
-              onClick={() => onFuelChange(fuel === 'CNG' ? 'ALL' : 'CNG')}
-            >
-              CNG
-            </button>
-            <button
-              type="button"
-              className={`chip chip-lpg-hint${fuel === 'LPG_ONLY' ? ' active-red' : ''}`}
-              onClick={() => onFuelChange(fuel === 'LPG_ONLY' ? 'ALL' : 'LPG_ONLY')}
-            >
-              Solo GLP ({lpgTotal})
-            </button>
+            {segment !== '2R' && (
+              <>
+                <button
+                  type="button"
+                  className={`chip${fuel === 'ALL' ? ' active' : ''}`}
+                  onClick={() => onFuelChange('ALL')}
+                >
+                  Todo comb.
+                </button>
+                <button
+                  type="button"
+                  className={`chip${fuel === 'PET' ? ' active' : ''}`}
+                  onClick={() => onFuelChange(fuel === 'PET' ? 'ALL' : 'PET')}
+                >
+                  PET
+                </button>
+                <button
+                  type="button"
+                  className={`chip${fuel === 'CNG' ? ' active' : ''}`}
+                  onClick={() => onFuelChange(fuel === 'CNG' ? 'ALL' : 'CNG')}
+                >
+                  CNG
+                </button>
+                <button
+                  type="button"
+                  className={`chip chip-lpg-hint${fuel === 'LPG_ONLY' ? ' active-red' : ''}`}
+                  onClick={() => onFuelChange(fuel === 'LPG_ONLY' ? 'ALL' : 'LPG_ONLY')}
+                >
+                  Solo GLP ({lpgTotal})
+                </button>
+              </>
+            )}
             <button
               type="button"
               className={`chip${onlyReplacements ? ' active' : ''}`}
@@ -461,10 +475,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     ]
                       .filter(Boolean)
                       .join(' · ');
-                const segSummary = (['3R', '4R'] as const)
+                const segSummary = (['2R', '3R', '4R'] as const)
                   .filter((seg) => group.segmentCounts[seg] > 0)
                   .map((seg) => `${seg}: ${group.segmentCounts[seg]}`)
                   .join(' · ');
+                const has2ROccurrence = group.occurrences.some((o) => o.catalog.segment === '2R');
                 const hasOtherSegments =
                   typeof group.totalCatalogCountAllSegments === 'number' &&
                   group.totalCatalogCountAllSegments > group.catalogCount;
@@ -646,9 +661,15 @@ export const SearchView: React.FC<SearchViewProps> = ({
                                 <th>Catálogo</th>
                                 <th>Lámina</th>
                                 <th className="col-center">Globo</th>
-                                <th className="col-center">PET</th>
-                                <th className="col-center">CNG</th>
-                                <th className="col-center">LPG</th>
+                                {has2ROccurrence ? (
+                                  <th className="col-center">Cant. / Comb.</th>
+                                ) : (
+                                  <>
+                                    <th className="col-center">PET</th>
+                                    <th className="col-center">CNG</th>
+                                    <th className="col-center">LPG</th>
+                                  </>
+                                )}
                                 <th>Notas</th>
                                 <th className="col-right">Acciones</th>
                               </tr>
@@ -684,15 +705,23 @@ export const SearchView: React.FC<SearchViewProps> = ({
                                     <td className="col-center mono tabular-nums">
                                       {occ.entry.figNo ? `#${occ.entry.figNo}` : '—'}
                                     </td>
-                                    <td className="col-center mono tabular-nums">
-                                      {formatQtyCell(occ.entry.qty?.pet)}
-                                    </td>
-                                    <td className="col-center mono tabular-nums">
-                                      {formatQtyCell(occ.entry.qty?.cng)}
-                                    </td>
-                                    <td className={`col-center mono tabular-nums${isLpg ? ' lpg-cell' : ''}`}>
-                                      {formatQtyCell(occ.entry.qty?.lpg)}
-                                    </td>
+                                    {has2ROccurrence ? (
+                                      <td className={`col-center mono tabular-nums${isLpg ? ' lpg-cell' : ''}`}>
+                                        {formatPartQtyInline(occ.entry) || '—'}
+                                      </td>
+                                    ) : (
+                                      <>
+                                        <td className="col-center mono tabular-nums">
+                                          {formatQtyCell(occ.entry.qty?.pet)}
+                                        </td>
+                                        <td className="col-center mono tabular-nums">
+                                          {formatQtyCell(occ.entry.qty?.cng)}
+                                        </td>
+                                        <td className={`col-center mono tabular-nums${isLpg ? ' lpg-cell' : ''}`}>
+                                          {formatQtyCell(occ.entry.qty?.lpg)}
+                                        </td>
+                                      </>
+                                    )}
                                     <td className="cmp-notes-cell">
                                       {occ.entry.notes ? occ.entry.notes : '—'}
                                     </td>
@@ -731,11 +760,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                           {visibleOccurrences.map((occ, idx) => {
                             const sm = SEGMENT_META[occ.catalog.segment];
                             const isLpg = Boolean(occ.entry.lpgOnly);
-                            const qtyParts = [
-                              isQtyActive(occ.entry.qty?.pet) ? `PET: ${String(occ.entry.qty.pet).trim()}` : '',
-                              isQtyActive(occ.entry.qty?.cng) ? `CNG: ${String(occ.entry.qty.cng).trim()}` : '',
-                              isQtyActive(occ.entry.qty?.lpg) ? `LPG: ${String(occ.entry.qty.lpg).trim()}` : '',
-                            ].filter(Boolean);
+                            const qtyText = formatPartQtyInline(occ.entry);
                             return (
                               <div
                                 key={`m-${occ.catalog.id}-${occ.plate.id}-${occ.entry.figNo}-${idx}`}
@@ -753,7 +778,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                                 </div>
                                 <div className="cmp-m-meta mono tabular-nums">
                                   {occ.entry.figNo ? <span>Globo #{occ.entry.figNo}</span> : null}
-                                  {qtyParts.length > 0 && <span>{qtyParts.join(' · ')}</span>}
+                                  {qtyText && <span>{qtyText}</span>}
                                 </div>
                                 {occ.entry.notes && (
                                   <div className="cmp-notes-cell" style={{maxWidth: 'none', marginTop: '2px'}}>

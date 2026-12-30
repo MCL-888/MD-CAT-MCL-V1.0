@@ -37,6 +37,7 @@ import {
 } from './services/catalogStore';
 import {
   collectCatalogAssetPaths,
+  collectSegmentAssetPaths,
   collectSingleCatalogAssetPaths,
   computeOfflineCoverage,
 } from './services/offlineHelpers';
@@ -44,11 +45,12 @@ import {renderTechnicalCardPng} from './services/exportCardHd';
 import {
   buildLookupMaps,
   buildPartGroupForCode,
-  countUnsupported2RCatalogs,
+  mergeMasterIndexes,
   parseCodeFromQueryString,
   validateMasterIndex,
 } from './services/searchLogic';
 import type {
+  AccentTheme,
   ActiveTab,
   AppSettings,
   CatalogMeta,
@@ -61,6 +63,7 @@ import type {
   PartSearchGroup,
   PlateInfo,
   PlatePin,
+  Segment,
   SegmentFilter,
 } from './types/catalog';
 
@@ -97,7 +100,9 @@ export default function App() {
   const [onlyReplacements, setOnlyReplacements] = useState<boolean>(false);
   const [onlyKits, setOnlyKits] = useState<boolean>(false);
 
-  // Browser & Viewer state
+  // Browser, Compare & Viewer state
+  const [browserSegment, setBrowserSegment] = useState<SegmentFilter>('ALL');
+  const [compareSegment, setCompareSegment] = useState<SegmentFilter>('ALL');
   const [selectedCatalogId, setSelectedCatalogId] = useState<string>('');
   const [activePlateId, setActivePlateId] = useState<string>('');
   const [highlightCode, setHighlightCode] = useState<string>('');
@@ -225,7 +230,6 @@ export default function App() {
   }, [toast]);
 
   useEffect(() => {
-    applyTheme(settings.theme);
     saveAppSettings(settings);
   }, [settings]);
 
@@ -271,7 +275,7 @@ export default function App() {
             setLoadingIndex(false);
           }
           void refreshCacheStats(settings.lruMaxMb);
-          // Background silent check for newer catalog_index.json when online
+          // Background silent check for newer catalog_manifest.json / shards when online
           void checkForRemoteIndexUpdate(settings.catalogBaseUrl, stored).then((updated) => {
             if (!cancelled && updated) {
               setIndex(updated);
@@ -313,6 +317,31 @@ export default function App() {
     [maps, activePlate],
   );
 
+  // Dynamic dual-accent theme: Blue for 2R context, Green for 3R/4R/ALL
+  const activeAccent: AccentTheme = useMemo(() => {
+    if (activeTab === 'visor' && activeCatalog) {
+      return activeCatalog.segment === '2R' ? 'blue' : 'green';
+    }
+    if (activeTab === 'catalogos') {
+      if (selectedCatalogId && maps) {
+        const cat = maps.catalogMap.get(selectedCatalogId);
+        if (cat) return cat.segment === '2R' ? 'blue' : 'green';
+      }
+      return browserSegment === '2R' ? 'blue' : 'green';
+    }
+    if (activeTab === 'buscar') {
+      return segment === '2R' ? 'blue' : 'green';
+    }
+    if (activeTab === 'comparar') {
+      return compareSegment === '2R' ? 'blue' : 'green';
+    }
+    return 'green';
+  }, [activeTab, activeCatalog, selectedCatalogId, maps, browserSegment, segment, compareSegment]);
+
+  useEffect(() => {
+    applyTheme(settings.theme, activeAccent);
+  }, [settings.theme, activeAccent]);
+
   const catalogPlates = useMemo(
     () => (maps && activeCatalog ? maps.catalogPlatesMap.get(activeCatalog.id) || [] : []),
     [maps, activeCatalog],
@@ -339,7 +368,7 @@ export default function App() {
         setIndex(fetched);
         setSelectedCatalogId('');
         setIndexError('');
-        notify(`Índice actualizado: ${fetched.catalogs.length} catálogos, ${fetched.parts.length} piezas`);
+        notify(`Índice actualizado: ${fetched.catalogs.length} catálogos, ${fetched.parts.length.toLocaleString('es-MX')} piezas`);
       } catch (err: any) {
         notify(`Error al actualizar: ${err?.message || 'revisa la URL'}`);
       }
@@ -348,26 +377,28 @@ export default function App() {
   );
 
   const handleImportJsonFile = useCallback(
-    async (file: File) => {
+    async (file: File, mode: 'merge' | 'replace' = 'merge') => {
       try {
         const text = await file.text();
         const raw = JSON.parse(text);
-        const dropped2R = countUnsupported2RCatalogs(raw);
         const parsed = validateMasterIndex(raw);
-        await saveMasterIndex(parsed);
-        setIndex(parsed);
+        const nextIndex =
+          mode === 'merge' && index && index.catalogs.length > 0
+            ? mergeMasterIndexes([index, parsed])
+            : parsed;
+        await saveMasterIndex(nextIndex);
+        setIndex(nextIndex);
         setSelectedCatalogId('');
         setIndexError('');
-        const suffix =
-          dropped2R > 0
-            ? ` (se omitieron ${dropped2R} ${dropped2R === 1 ? 'catálogo' : 'catálogos'} 2R)`
-            : '';
-        notify(`Importado: ${parsed.catalogs.length} catálogos y ${parsed.parts.length} piezas${suffix}`);
+        const verb = mode === 'merge' && index ? 'Combinado' : 'Importado';
+        notify(
+          `${verb}: ${nextIndex.catalogs.length} catálogos y ${nextIndex.parts.length.toLocaleString('es-MX')} piezas`,
+        );
       } catch (err: any) {
         notify(`JSON inválido: ${err?.message || 'no se pudo importar'}`);
       }
     },
-    [notify],
+    [index, notify],
   );
 
   const handleClearDiagramCache = useCallback(async () => {
@@ -470,6 +501,15 @@ export default function App() {
     if (!index) return;
     await runOfflinePrefetch(offlineAssetPaths, `Los ${index.catalogs.length} catálogos`);
   }, [index, offlineAssetPaths, runOfflinePrefetch]);
+
+  const handleDownloadSegmentOffline = useCallback(
+    async (segments: Segment[], label: string) => {
+      if (!index) return;
+      const paths = collectSegmentAssetPaths(index, segments);
+      await runOfflinePrefetch(paths, label);
+    },
+    [index, runOfflinePrefetch],
+  );
 
   const handleDownloadCatalogOffline = useCallback(
     async (catalogId: string) => {
@@ -638,7 +678,10 @@ export default function App() {
                   query={query}
                   onQueryChange={setQuery}
                   segment={segment}
-                  onSegmentChange={setSegment}
+                  onSegmentChange={(nextSeg) => {
+                    setSegment(nextSeg);
+                    if (nextSeg === '2R') setFuel('ALL');
+                  }}
                   fuel={fuel}
                   onFuelChange={setFuel}
                   onlyReplacements={onlyReplacements}
@@ -672,6 +715,8 @@ export default function App() {
                   <CatalogBrowser
                     index={index}
                     catalogBaseUrl={settings.catalogBaseUrl}
+                    segment={browserSegment}
+                    onSegmentChange={setBrowserSegment}
                     selectedCatalogId={selectedCatalogId}
                     onSelectCatalog={setSelectedCatalogId}
                     onOpenPlate={handleOpenPlate}
@@ -680,6 +725,7 @@ export default function App() {
                     cachedKeys={cachedKeys}
                     offlineDownload={offlineDownload}
                     onDownloadAllOffline={() => void handleDownloadAllOffline()}
+                    onDownloadSegmentOffline={(segs, label) => void handleDownloadSegmentOffline(segs, label)}
                     onDownloadCatalogOffline={(catId) => void handleDownloadCatalogOffline(catId)}
                     onCancelOfflineDownload={handleCancelOfflineDownload}
                   />
@@ -700,6 +746,8 @@ export default function App() {
                   <CompareView
                     index={index}
                     maps={maps}
+                    segment={compareSegment}
+                    onSegmentChange={setCompareSegment}
                     onOpenOccurrence={(occ, origin) => handleOpenOccurrence(occ, origin)}
                     onSearchCode={(code) => {
                       setQuery(code);
@@ -784,9 +832,11 @@ export default function App() {
                     cacheStats={cacheStats}
                     offlineTotal={offlineAssetPaths.length}
                     offlineCachedCount={offlineCachedCount}
+                    cachedKeys={cachedKeys}
                     offlineDownload={offlineDownload}
                     storagePersisted={storagePersisted}
                     onDownloadAllOffline={() => void handleDownloadAllOffline()}
+                    onDownloadSegmentOffline={(segs, label) => void handleDownloadSegmentOffline(segs, label)}
                     onCancelOfflineDownload={handleCancelOfflineDownload}
                     onUpdateSettings={handleUpdateSettings}
                     onReloadFromUrl={handleReloadFromUrl}

@@ -19,12 +19,19 @@ import {
   VEHICLE_SYSTEM_MAP,
   VEHICLE_SYSTEMS,
 } from '../services/compareLogic';
-import {isQtyActive, normalizePartCode, normalizeText, type PrecomputedMaps} from '../services/searchLogic';
+import {
+  formatPartQtyInline,
+  normalizePartCode,
+  normalizeText,
+  type PrecomputedMaps,
+} from '../services/searchLogic';
 import {CopyCodeButton} from './CopyCodeButton';
 
 interface CompareViewProps {
   index: MasterCatalogIndex;
   maps: PrecomputedMaps;
+  segment: SegmentFilter;
+  onSegmentChange: (seg: SegmentFilter) => void;
   onOpenOccurrence: (occ: PartOccurrence, origin: 'comparar') => void;
   onSearchCode: (code: string) => void;
   onNotify?: (msg: string) => void;
@@ -39,14 +46,23 @@ interface BreakdownSelection {
 }
 
 const PRESET_CHIPS: {id: CatalogPresetId | 'ALL'; label: string}[] = [
-  {id: 'ALL', label: 'Todas'},
   {id: 'ALL_3R', label: 'Todas 3R'},
-  {id: 'ALL_4R', label: 'Todas 4R'},
+  {id: 'ALL_4R', label: '4R Qute'},
+  {id: 'PULSAR', label: 'Pulsar (2R)'},
+  {id: 'BOXER', label: 'Boxer (2R)'},
+  {id: 'DISCOVER', label: 'Discover (2R)'},
+  {id: 'AVENGER', label: 'Avenger (2R)'},
+  {id: 'DOMINAR', label: 'Dominar (2R)'},
+  {id: 'PLATINA', label: 'Platina / CT'},
+  {id: 'ALL_2R', label: 'Todas 2R'},
   {id: 'RE', label: 'Familia RE'},
   {id: 'MAXIMA', label: 'Familia Maxima'},
-  {id: 'QUTE', label: 'Qute'},
   {id: 'HAS_LPG', label: 'Con GLP'},
+  {id: 'ALL', label: 'Todas (50)'},
 ];
+
+const SEGMENT_SORT_ORDER: Record<string, number> = {'2R': 0, '3R': 1, '4R': 2};
+const MAX_PAIRWISE_COLUMNS = 18;
 
 function getHeatLevel(sharedCount: number, pct: number): number {
   if (sharedCount <= 0) return 0;
@@ -57,44 +73,48 @@ function getHeatLevel(sharedCount: number, pct: number): number {
 }
 
 function formatQtySummary(occ: PartOccurrence): string {
-  const parts = [
-    isQtyActive(occ.entry.qty?.pet) ? `P:${String(occ.entry.qty.pet).trim()}` : '',
-    isQtyActive(occ.entry.qty?.cng) ? `C:${String(occ.entry.qty.cng).trim()}` : '',
-    isQtyActive(occ.entry.qty?.lpg) ? `G:${String(occ.entry.qty.lpg).trim()}` : '',
-  ].filter(Boolean);
-  return parts.length ? parts.join(' ') : '—';
+  return formatPartQtyInline(occ.entry) || '—';
 }
 
 export const CompareView: React.FC<CompareViewProps> = ({
   index,
   maps,
+  segment,
+  onSegmentChange,
   onOpenOccurrence,
   onSearchCode,
   onNotify,
 }) => {
   const [mode, setMode] = useState<MatrixMode>('vs_base');
-  const [segment, setSegment] = useState<SegmentFilter>('ALL');
   const [fuel, setFuel] = useState<FuelFilter>('ALL');
   const [pairwiseSystem, setPairwiseSystem] = useState<VehicleSystemId | 'ALL'>('ALL');
   const [hideZeroRows, setHideZeroRows] = useState<boolean>(false);
   const [selectorOpen, setSelectorOpen] = useState<boolean>(false);
-  const [activePreset, setActivePreset] = useState<CatalogPresetId | 'ALL' | 'CUSTOM'>('ALL');
+  const [activePreset, setActivePreset] = useState<CatalogPresetId | 'ALL' | 'CUSTOM'>('ALL_3R');
 
   const lpgCatalogs = useMemo(() => getCatalogLpgSet(index), [index]);
 
   const sortedCatalogs = useMemo(() => {
     return [...index.catalogs].sort((a, b) => {
-      if (a.segment !== b.segment) return a.segment === '3R' ? -1 : 1;
+      if (a.segment !== b.segment) {
+        return (SEGMENT_SORT_ORDER[a.segment] ?? 9) - (SEGMENT_SORT_ORDER[b.segment] ?? 9);
+      }
       return a.name.localeCompare(b.name, 'es');
     });
   }, [index.catalogs]);
 
-  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
-    sortedCatalogs.map((c) => c.id),
-  );
+  // Default to a compact, responsive initial group (3R/4R or first 12) instead of all 50 at once
+  const initialSelectedIds = useMemo(() => {
+    if (sortedCatalogs.length <= 16) return sortedCatalogs.map((c) => c.id);
+    const non2R = sortedCatalogs.filter((c) => c.segment !== '2R').map((c) => c.id);
+    return non2R.length >= 2 ? non2R : sortedCatalogs.slice(0, 12).map((c) => c.id);
+  }, [sortedCatalogs]);
+
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => initialSelectedIds);
   const [baseCatalogId, setBaseCatalogId] = useState<string>(
     () =>
       sortedCatalogs.find((c) => c.id === 're_4s_torito_2020')?.id ||
+      initialSelectedIds[0] ||
       sortedCatalogs[0]?.id ||
       '',
   );
@@ -104,12 +124,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
     const validIds = new Set(sortedCatalogs.map((c) => c.id));
     setSelectedIds((prev) => {
       const kept = prev.filter((id) => validIds.has(id));
-      return kept.length > 0 ? kept : sortedCatalogs.map((c) => c.id);
+      return kept.length > 0 ? kept : initialSelectedIds;
     });
     if (!validIds.has(baseCatalogId)) {
-      setBaseCatalogId(sortedCatalogs[0]?.id || '');
+      setBaseCatalogId(initialSelectedIds[0] || sortedCatalogs[0]?.id || '');
     }
-  }, [sortedCatalogs, baseCatalogId]);
+  }, [sortedCatalogs, baseCatalogId, initialSelectedIds]);
 
   const [breakdown, setBreakdown] = useState<BreakdownSelection | null>(null);
   const [breakdownQuery, setBreakdownQuery] = useState<string>('');
@@ -124,9 +144,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [breakdown]);
 
+  const effectiveFuel: FuelFilter = segment === '2R' ? 'ALL' : fuel;
+
   const compIndex = useMemo(
-    () => buildComparisonIndex(index, maps, fuel),
-    [index, maps, fuel],
+    () => buildComparisonIndex(index, maps, effectiveFuel),
+    [index, maps, effectiveFuel],
   );
 
   // Active catalogs filtered by segment + user selection
@@ -141,8 +163,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
   const effectiveBaseId = useMemo(() => {
     if (visibleCatalogIds.includes(baseCatalogId)) return baseCatalogId;
+    if (visibleCatalogIds.length > 0) return visibleCatalogIds[0];
     if (maps.catalogMap.has(baseCatalogId)) return baseCatalogId;
-    return visibleCatalogIds[0] || sortedCatalogs[0]?.id || '';
+    return sortedCatalogs[0]?.id || '';
   }, [visibleCatalogIds, baseCatalogId, maps.catalogMap, sortedCatalogs]);
 
   const targetIds = useMemo(
@@ -163,8 +186,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
     );
   }, [vsBaseMatrix, hideZeroRows]);
 
+  const pairwiseTruncated = visibleCatalogIds.length > MAX_PAIRWISE_COLUMNS;
   const pairwiseCatalogIds = useMemo(() => {
-    return visibleCatalogIds;
+    return visibleCatalogIds.slice(0, MAX_PAIRWISE_COLUMNS);
   }, [visibleCatalogIds]);
 
   const pairwiseMatrix = useMemo(() => {
@@ -195,17 +219,56 @@ export const CompareView: React.FC<CompareViewProps> = ({
     );
   }, [breakdownItems, breakdownQuery]);
 
+  const handleSegmentTab = (nextSeg: SegmentFilter) => {
+    onSegmentChange(nextSeg);
+    if (nextSeg === '2R') {
+      setFuel('ALL');
+      const hasAny2R = selectedIds.some((id) => maps.catalogMap.get(id)?.segment === '2R');
+      if (!hasAny2R) {
+        const pulsarIds = getCatalogIdsForPreset(sortedCatalogs, 'PULSAR', lpgCatalogs);
+        const ids = pulsarIds.length >= 2 ? pulsarIds : getCatalogIdsForPreset(sortedCatalogs, 'ALL_2R', lpgCatalogs);
+        setSelectedIds(ids);
+        setActivePreset(pulsarIds.length >= 2 ? 'PULSAR' : 'ALL_2R');
+        if (ids.length > 0) setBaseCatalogId(ids[0]);
+      }
+    } else if (nextSeg === '3R' || nextSeg === '4R') {
+      const hasAny = selectedIds.some((id) => maps.catalogMap.get(id)?.segment === nextSeg);
+      if (!hasAny) {
+        const preset: CatalogPresetId = nextSeg === '3R' ? 'ALL_3R' : 'ALL_4R';
+        const ids = getCatalogIdsForPreset(sortedCatalogs, preset, lpgCatalogs);
+        setSelectedIds(ids);
+        setActivePreset(preset);
+        if (ids.length > 0) setBaseCatalogId(ids[0]);
+      }
+    }
+  };
+
   const handleApplyPreset = (preset: CatalogPresetId | 'ALL') => {
     setActivePreset(preset);
     if (preset === 'ALL') {
-      setSegment('ALL');
+      onSegmentChange('ALL');
       setSelectedIds(sortedCatalogs.map((c) => c.id));
       return;
     }
     const ids = getCatalogIdsForPreset(sortedCatalogs, preset, lpgCatalogs);
-    if (preset === 'ALL_3R') setSegment('3R');
-    else if (preset === 'ALL_4R') setSegment('4R');
-    else setSegment('ALL');
+    if (
+      preset === 'ALL_2R' ||
+      preset === 'PULSAR' ||
+      preset === 'AVENGER' ||
+      preset === 'BOXER' ||
+      preset === 'DISCOVER' ||
+      preset === 'DOMINAR' ||
+      preset === 'PLATINA'
+    ) {
+      onSegmentChange('2R');
+      setFuel('ALL');
+    } else if (preset === 'ALL_3R' || preset === 'RE' || preset === 'MAXIMA') {
+      onSegmentChange('3R');
+    } else if (preset === 'ALL_4R' || preset === 'QUTE') {
+      onSegmentChange('4R');
+    } else {
+      onSegmentChange('ALL');
+    }
     setSelectedIds(ids);
     if (ids.length > 0 && !ids.includes(baseCatalogId)) {
       setBaseCatalogId(ids[0]);
@@ -242,7 +305,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
               Comparativa de Sistemas y Compatibilidad
             </h1>
             <p style={{margin: '2px 0 0 0', fontSize: '12.5px', color: 'var(--muted)'}}>
-              Compara cuántas piezas normalizadas comparten tus unidades 3R y 4R por sistema. Toca cualquier celda para ver los códigos exactos.
+              Compara cuántas piezas normalizadas comparten tus unidades 2R, 3R y 4R por sistema. Toca cualquier celda para ver los códigos exactos.
             </p>
           </div>
 
@@ -271,7 +334,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         {/* Filtros de segmento, combustible y presets */}
         <div className="compare-controls-grid">
           <div className="seg-tabs" role="tablist" aria-label="Filtrar unidades por segmento">
-            {(['ALL', '3R', '4R'] as const).map((seg) => (
+            {(['ALL', '2R', '3R', '4R'] as const).map((seg) => (
               <button
                 key={seg}
                 type="button"
@@ -279,45 +342,49 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 aria-selected={segment === seg}
                 className={`seg-tab${
                   segment === seg
-                    ? seg === '3R'
-                      ? ' active-cyan'
-                      : seg === '4R'
-                        ? ' active-green'
-                        : ' active'
+                    ? seg === '2R'
+                      ? ' active-blue'
+                      : seg === '3R'
+                        ? ' active-cyan'
+                        : seg === '4R'
+                          ? ' active-green'
+                          : ' active'
                     : ''
                 }`}
-                onClick={() => setSegment(seg)}
+                onClick={() => handleSegmentTab(seg)}
               >
                 {seg === 'ALL' ? 'Todos' : seg}
               </button>
             ))}
           </div>
 
-          <div className="chip-scroll compare-fuel-chips">
-            {([
-              {id: 'ALL', label: 'Todo comb.'},
-              {id: 'PET', label: 'PET'},
-              {id: 'CNG', label: 'CNG'},
-              {id: 'LPG_ONLY', label: 'Solo GLP'},
-            ] as const).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                className={`chip${
-                  f.id === 'LPG_ONLY'
-                    ? fuel === f.id
-                      ? ' active-red'
-                      : ' chip-lpg-hint'
-                    : fuel === f.id
-                      ? ' active'
-                      : ''
-                }`}
-                onClick={() => setFuel(f.id)}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
+          {segment !== '2R' && (
+            <div className="chip-scroll compare-fuel-chips">
+              {([
+                {id: 'ALL', label: 'Todo comb.'},
+                {id: 'PET', label: 'PET'},
+                {id: 'CNG', label: 'CNG'},
+                {id: 'LPG_ONLY', label: 'Solo GLP'},
+              ] as const).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  className={`chip${
+                    f.id === 'LPG_ONLY'
+                      ? fuel === f.id
+                        ? ' active-red'
+                        : ' chip-lpg-hint'
+                      : fuel === f.id
+                        ? ' active'
+                        : ''
+                  }`}
+                  onClick={() => setFuel(f.id)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="compare-presets-row">
@@ -443,7 +510,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="card cyan" style={{padding: '12px 14px'}}>
+            <div className={`card ${baseCatalog.segment === '2R' ? 'blue' : 'cyan'}`} style={{padding: '12px 14px'}}>
               <div className="sec-head" style={{marginBottom: '8px'}}>
                 <div style={{fontSize: '13px', fontWeight: 700, color: 'var(--text)'}}>
                   Base: <span style={{color: SEGMENT_META[baseCatalog.segment].hex}}>{baseCatalog.segment}</span> · {baseCatalog.name}{' '}
@@ -467,7 +534,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       <th className="matrix-base-col">
                         <span
                           className="matrix-col-seg"
-                          style={{color: baseCatalog.segment === '4R' ? '#4ADE80' : '#5EEAD4'}}
+                          style={{
+                            color:
+                              baseCatalog.segment === '2R'
+                                ? '#93C5FD'
+                                : baseCatalog.segment === '4R'
+                                  ? '#4ADE80'
+                                  : '#5EEAD4',
+                          }}
                         >
                           BASE · {baseCatalog.segment}
                         </span>
@@ -480,7 +554,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
                           <th key={tId} title={cat.name}>
                             <span
                               className="matrix-col-seg"
-                              style={{color: cat.segment === '4R' ? '#4ADE80' : '#5EEAD4'}}
+                              style={{
+                                color:
+                                  cat.segment === '2R'
+                                    ? '#93C5FD'
+                                    : cat.segment === '4R'
+                                      ? '#4ADE80'
+                                      : '#5EEAD4',
+                              }}
                             >
                               {cat.segment}
                             </span>
@@ -572,7 +653,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
       {/* Matriz: Por pares */}
       {mode === 'pairwise' && (
-        <div className="card green" style={{padding: '12px 14px'}}>
+        <div className={`card ${segment === '2R' ? 'blue' : 'green'}`} style={{padding: '12px 14px'}}>
           <div className="sec-head" style={{marginBottom: '8px'}}>
             <div style={{fontSize: '13px', fontWeight: 700, color: 'var(--text)'}}>
               Cruce por pares ·{' '}
@@ -584,6 +665,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
               La diagonal muestra códigos únicos de cada unidad.
             </div>
           </div>
+
+          {pairwiseTruncated && (
+            <div className="subcard" style={{fontSize: '12px', marginBottom: '8px', background: 'var(--amber-bg)', borderColor: 'rgba(217, 119, 6, 0.3)', color: 'var(--amber-text)'}}>
+              Mostrando las primeras {MAX_PAIRWISE_COLUMNS} de {visibleCatalogIds.length} unidades seleccionadas para mantener la tabla fluida. Usa un filtro de familia (ej. Pulsar, Boxer, Discover) para comparar un grupo específico.
+            </div>
+          )}
 
           {pairwiseCatalogIds.length < 2 ? (
             <div style={{padding: '14px', textAlign: 'center', fontSize: '13px', color: 'var(--muted)'}}>
@@ -602,7 +689,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
                         <th key={colId} title={cat.name}>
                           <span
                             className="matrix-col-seg"
-                            style={{color: cat.segment === '4R' ? '#4ADE80' : '#5EEAD4'}}
+                            style={{
+                              color:
+                                cat.segment === '2R'
+                                  ? '#93C5FD'
+                                  : cat.segment === '4R'
+                                    ? '#4ADE80'
+                                    : '#5EEAD4',
+                            }}
                           >
                             {cat.segment}
                           </span>

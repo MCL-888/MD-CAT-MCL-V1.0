@@ -1,14 +1,21 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import type {CatalogMeta, MasterCatalogIndex, OfflineDownloadState, PlateInfo, SegmentFilter} from '../types/catalog';
+import type {CatalogMeta, MasterCatalogIndex, OfflineDownloadState, PlateInfo, Segment, SegmentFilter} from '../types/catalog';
 import {SEGMENT_META} from '../types/catalog';
 import {loadFavoriteCatalogIds, saveFavoriteCatalogIds} from '../services/appSettings';
 import {getCachedBlobUrlIfPresent} from '../services/catalogStore';
-import {collectSingleCatalogAssetPaths, computeOfflineCoverage, computeOfflinePercent} from '../services/offlineHelpers';
+import {
+  collectSegmentAssetPaths,
+  collectSingleCatalogAssetPaths,
+  computeOfflineCoverage,
+  computeOfflinePercent,
+} from '../services/offlineHelpers';
 import {normalizeText, resolveCatalogAssetUrl} from '../services/searchLogic';
 
 interface CatalogBrowserProps {
   index: MasterCatalogIndex;
   catalogBaseUrl: string;
+  segment: SegmentFilter;
+  onSegmentChange: (seg: SegmentFilter) => void;
   selectedCatalogId: string;
   onSelectCatalog: (catalogId: string) => void;
   onOpenPlate: (catalog: CatalogMeta, plate: PlateInfo) => void;
@@ -17,12 +24,14 @@ interface CatalogBrowserProps {
   cachedKeys: Set<string>;
   offlineDownload: OfflineDownloadState;
   onDownloadAllOffline: () => void;
+  onDownloadSegmentOffline: (segments: Segment[], label: string) => void;
   onDownloadCatalogOffline: (catalogId: string) => void;
   onCancelOfflineDownload: () => void;
 }
 
 const SEG_OPTIONS: {id: SegmentFilter; label: string}[] = [
   {id: 'ALL', label: 'Todos'},
+  {id: '2R', label: '2R'},
   {id: '3R', label: '3R'},
   {id: '4R', label: '4R'},
 ];
@@ -191,9 +200,24 @@ const PlateThumbImg: React.FC<{
   );
 });
 
+function inferCatalogFamily(cat: CatalogMeta): string {
+  if (cat.family && cat.family.trim()) return cat.family.trim();
+  const n = normalizeText(cat.name);
+  if (n.includes('pulsar')) return 'Pulsar';
+  if (n.includes('avenger')) return 'Avenger';
+  if (n.includes('boxer')) return 'Boxer';
+  if (n.includes('discover')) return 'Discover';
+  if (n.includes('dominar')) return 'Dominar';
+  if (n.includes('platina')) return 'Platina';
+  if (/\bct\s*100\b|\bct\s*110\b|\bct\s*125\b/.test(n)) return 'CT';
+  return 'Otras 2R';
+}
+
 export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
   index,
   catalogBaseUrl,
+  segment,
+  onSegmentChange,
   selectedCatalogId,
   onSelectCatalog,
   onOpenPlate,
@@ -202,10 +226,11 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
   cachedKeys,
   offlineDownload,
   onDownloadAllOffline,
+  onDownloadSegmentOffline,
   onDownloadCatalogOffline,
   onCancelOfflineDownload,
 }) => {
-  const [segment, setSegment] = useState<SegmentFilter>('ALL');
+  const [familyFilter, setFamilyFilter] = useState<string>('ALL');
   const [catalogSearch, setCatalogSearch] = useState<string>('');
   const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => loadFavoriteCatalogIds());
@@ -213,6 +238,12 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
   const [onlyLpgPlates, setOnlyLpgPlates] = useState<boolean>(false);
 
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+
+  useEffect(() => {
+    if (segment !== '2R') {
+      setFamilyFilter('ALL');
+    }
+  }, [segment]);
 
   const toggleFavorite = (catalogId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -236,13 +267,52 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
     return map;
   }, [index, catalogBaseUrl, cachedKeys]);
 
+  // Compute segment-specific offline coverage for the active filter
+  const activeSegOffline = useMemo(() => {
+    if (segment === 'ALL') {
+      return {
+        label: 'Todos los catálogos',
+        shortLabel: 'todo',
+        segments: ['2R', '3R', '4R'] as Segment[],
+        cached: offlineCachedCount,
+        total: offlineTotal,
+      };
+    }
+    const targetSegs: Segment[] = segment === '2R' ? ['2R'] : segment === '3R' ? ['3R'] : ['4R'];
+    const paths = collectSegmentAssetPaths(index, targetSegs);
+    const cov = computeOfflineCoverage(paths, catalogBaseUrl, cachedKeys);
+    return {
+      label: `Módulo ${segment}`,
+      shortLabel: segment,
+      segments: targetSegs,
+      cached: cov.cached,
+      total: cov.total,
+    };
+  }, [index, segment, catalogBaseUrl, cachedKeys, offlineCachedCount, offlineTotal]);
+
+  // Family chips for 2R catalogs
+  const families2R = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const cat of index.catalogs) {
+      if (cat.segment !== '2R') continue;
+      const fam = inferCatalogFamily(cat);
+      counts.set(fam, (counts.get(fam) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'es'))
+      .map(([name, count]) => ({name, count}));
+  }, [index.catalogs]);
+
   const visibleCatalogs = useMemo(() => {
     const tokens = normalizeText(catalogSearch).split(/\s+/).filter(Boolean);
     const filtered = index.catalogs.filter((c) => {
       if (segment !== 'ALL' && c.segment !== segment) return false;
+      if (segment === '2R' && familyFilter !== 'ALL' && inferCatalogFamily(c) !== familyFilter) {
+        return false;
+      }
       if (onlyFavorites && !favoriteSet.has(c.id)) return false;
       if (!tokens.length) return true;
-      const hay = normalizeText(`${c.name} ${c.brand || ''} ${c.revision || ''} ${c.segment}`);
+      const hay = normalizeText(`${c.name} ${c.family || ''} ${c.brand || ''} ${c.revision || ''} ${c.segment}`);
       return tokens.every((t) => hay.includes(t));
     });
     // Sort favorites first while keeping original order inside each group
@@ -251,7 +321,7 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
       const bf = favoriteSet.has(b.id) ? 0 : 1;
       return af - bf;
     });
-  }, [index.catalogs, segment, catalogSearch, onlyFavorites, favoriteSet]);
+  }, [index.catalogs, segment, familyFilter, catalogSearch, onlyFavorites, favoriteSet]);
 
   const activeCatalog = useMemo(
     () =>
@@ -361,7 +431,7 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
               ) : (
                 <button
                   type="button"
-                  className="btn btn-green btn-sm"
+                  className={`btn ${activeCatalog.segment === '2R' ? 'btn-pri' : 'btn-green'} btn-sm`}
                   onClick={() => onDownloadCatalogOffline(activeCatalog.id)}
                 >
                   {catCov.cached > 0
@@ -454,14 +524,16 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
   }
 
   // State A: Cover selector grid (ZERO plate images rendered here)
+  const isActiveSegOffline = activeSegOffline.total > 0 && activeSegOffline.cached >= activeSegOffline.total;
+
   return (
     <div className="page-container">
-      <div className="card">
+      <div className={`card ${segment === '2R' ? 'blue' : ''}`}>
         <div className="sec-head" style={{marginBottom: '10px', alignItems: 'center', flexWrap: 'wrap', gap: '10px'}}>
           <div style={{minWidth: 0, flex: '1 1 240px'}}>
             <h1 className="sec-title">Explorador de Catálogos</h1>
             <div style={{fontSize: '12.5px', color: 'var(--muted)'}}>
-              Selecciona un catálogo para ver sus láminas o guarda los que necesites sin señal.
+              Selecciona un catálogo para ver sus láminas o guarda el módulo que necesites sin señal.
             </div>
           </div>
 
@@ -483,20 +555,26 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
                   Cancelar
                 </button>
               </div>
-            ) : offlineTotal > 0 && offlineCachedCount >= offlineTotal ? (
-              <span className="badge b-ok tabular-nums" title="Todas las portadas y láminas están guardadas en este dispositivo">
-                Offline listo ({offlineCachedCount})
+            ) : isActiveSegOffline ? (
+              <span className="badge b-ok tabular-nums" title="Las portadas y láminas de esta vista están guardadas en este dispositivo">
+                {segment === 'ALL'
+                  ? `Offline listo (${activeSegOffline.cached})`
+                  : `${segment} offline listo (${activeSegOffline.cached})`}
               </span>
             ) : (
               <button
                 type="button"
-                className="btn btn-green btn-sm"
-                onClick={onDownloadAllOffline}
-                disabled={offlineTotal === 0}
+                className={`btn ${segment === '2R' ? 'btn-pri' : 'btn-green'} btn-sm`}
+                onClick={() =>
+                  segment === 'ALL'
+                    ? onDownloadAllOffline()
+                    : onDownloadSegmentOffline(activeSegOffline.segments, activeSegOffline.label)
+                }
+                disabled={activeSegOffline.total === 0}
               >
-                {offlineCachedCount > 0
-                  ? `Descargar offline (${offlineCachedCount}/${offlineTotal})`
-                  : 'Descargar todo offline'}
+                {activeSegOffline.cached > 0
+                  ? `Descargar ${activeSegOffline.shortLabel} (${activeSegOffline.cached}/${activeSegOffline.total})`
+                  : `Descargar ${activeSegOffline.shortLabel} offline`}
               </button>
             )}
           </div>
@@ -508,7 +586,7 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
               style={{
                 width: `${computeOfflinePercent(offlineDownload.done, offlineDownload.total)}%`,
                 height: '100%',
-                background: 'var(--green)',
+                background: 'var(--primary)',
                 borderRadius: '999px',
                 transition: 'width 150ms ease',
               }}
@@ -518,7 +596,7 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
 
         <div className="catalog-filter-row">
           <div style={{display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', flex: '1 1 320px'}}>
-            <div className="seg-tabs" role="tablist" aria-label="Filtrar catálogos por segmento" style={{flex: '1 1 200px'}}>
+            <div className="seg-tabs" role="tablist" aria-label="Filtrar catálogos por segmento" style={{flex: '1 1 220px'}}>
               {SEG_OPTIONS.map((opt) => (
                 <button
                   key={opt.id}
@@ -527,14 +605,16 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
                   aria-selected={segment === opt.id}
                   className={`seg-tab${
                     segment === opt.id
-                      ? opt.id === '3R'
-                        ? ' active-cyan'
-                        : opt.id === '4R'
-                          ? ' active-green'
-                          : ' active'
+                      ? opt.id === '2R'
+                        ? ' active-blue'
+                        : opt.id === '3R'
+                          ? ' active-cyan'
+                          : opt.id === '4R'
+                            ? ' active-green'
+                            : ' active'
                       : ''
                   }`}
-                  onClick={() => setSegment(opt.id)}
+                  onClick={() => onSegmentChange(opt.id)}
                 >
                   {opt.label}
                 </button>
@@ -560,13 +640,36 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
               id="catalogSearchInput"
               type="search"
               className="inp"
-              placeholder="Ej. Torito, Qute, Maxima, Motodrive..."
+              placeholder="Ej. Pulsar, Boxer, Avenger, Torito, Qute..."
               value={catalogSearch}
               enterKeyHint="search"
               onChange={(e) => setCatalogSearch(e.target.value)}
             />
           </div>
         </div>
+
+        {/* Filtros por familia de motocicleta cuando está activo 2R */}
+        {segment === '2R' && families2R.length > 1 && (
+          <div className="chip-scroll" style={{marginTop: '10px', justifyContent: 'flex-start'}} aria-label="Filtrar catálogos 2R por familia">
+            <button
+              type="button"
+              className={`chip${familyFilter === 'ALL' ? ' active' : ''}`}
+              onClick={() => setFamilyFilter('ALL')}
+            >
+              Todas las familias ({families2R.reduce((acc, f) => acc + f.count, 0)})
+            </button>
+            {families2R.map((fam) => (
+              <button
+                key={fam.name}
+                type="button"
+                className={`chip${familyFilter === fam.name ? ' active' : ''}`}
+                onClick={() => setFamilyFilter(fam.name)}
+              >
+                {fam.name} ({fam.count})
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {visibleCatalogs.length === 0 ? (

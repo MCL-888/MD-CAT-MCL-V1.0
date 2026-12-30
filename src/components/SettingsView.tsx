@@ -1,10 +1,11 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import type {
   AdvisorContact,
   AppSettings,
   DiagramCacheStats,
   MasterCatalogIndex,
   OfflineDownloadState,
+  Segment,
 } from '../types/catalog';
 import {
   hashPin,
@@ -15,7 +16,11 @@ import {
   sanitizeSuiteUrl,
   verifyPin,
 } from '../services/appSettings';
-import {computeOfflinePercent} from '../services/offlineHelpers';
+import {
+  collectSegmentAssetPaths,
+  computeOfflineCoverage,
+  computeOfflinePercent,
+} from '../services/offlineHelpers';
 import {formatBytes} from '../services/searchLogic';
 
 interface SettingsViewProps {
@@ -24,13 +29,15 @@ interface SettingsViewProps {
   cacheStats: DiagramCacheStats;
   offlineTotal: number;
   offlineCachedCount: number;
+  cachedKeys: Set<string>;
   offlineDownload: OfflineDownloadState;
   storagePersisted: boolean | null;
   onDownloadAllOffline: () => void;
+  onDownloadSegmentOffline: (segments: Segment[], label: string) => void;
   onCancelOfflineDownload: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onReloadFromUrl: (url: string) => Promise<void>;
-  onImportJsonFile: (file: File) => Promise<void>;
+  onImportJsonFile: (file: File, mode: 'merge' | 'replace') => Promise<void>;
   onClearDiagramCache: () => Promise<void>;
   onLockNow: () => void;
   notify: (msg: string) => void;
@@ -42,9 +49,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   cacheStats,
   offlineTotal,
   offlineCachedCount,
+  cachedKeys,
   offlineDownload,
   storagePersisted,
   onDownloadAllOffline,
+  onDownloadSegmentOffline,
   onCancelOfflineDownload,
   onUpdateSettings,
   onReloadFromUrl,
@@ -58,6 +67,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [lruMbInput, setLruMbInput] = useState(String(settings.lruMaxMb));
   const [loadingUrl, setLoadingUrl] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
 
   // Advisor contact state
   const [advisorDraft, setAdvisorDraft] = useState<AdvisorContact>(settings.advisor);
@@ -82,7 +92,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       ? Math.min(100, Math.round((cacheStats.bytes / cacheStats.maxBytes) * 100))
       : 0;
 
-  const estimatedTotalMb = Math.max(1, Math.round((offlineTotal * 32) / 1024));
+  const moduleStats = useMemo(() => {
+    const count2R = index.catalogs.filter((c) => c.segment === '2R').length;
+    const count3R = index.catalogs.filter((c) => c.segment === '3R').length;
+    const count4R = index.catalogs.filter((c) => c.segment === '4R').length;
+    const paths2R = collectSegmentAssetPaths(index, ['2R']);
+    const paths34 = collectSegmentAssetPaths(index, ['3R', '4R']);
+    const cov2R = computeOfflineCoverage(paths2R, settings.catalogBaseUrl, cachedKeys);
+    const cov34 = computeOfflineCoverage(paths34, settings.catalogBaseUrl, cachedKeys);
+    return {
+      count2R,
+      count3R,
+      count4R,
+      cov2R,
+      cov34,
+      est2RMb: Math.max(1, Math.round((cov2R.total * 28) / 1024)),
+      est34Mb: Math.max(1, Math.round((cov34.total * 32) / 1024)),
+    };
+  }, [index, settings.catalogBaseUrl, cachedKeys]);
+
+  const estimatedTotalMb = Math.max(1, Math.round((offlineTotal * 30) / 1024));
 
   const handleSaveAndReload = async () => {
     const raw = baseUrlInput.trim();
@@ -105,7 +134,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      await onImportJsonFile(file);
+      await onImportJsonFile(file, importMode);
     } finally {
       e.target.value = '';
     }
@@ -369,7 +398,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="subcard" style={{marginBottom: '10px'}}>
             <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px'}} className="tabular-nums">
-              <span>Modo offline completo: {offlineCachedCount} / {offlineTotal}</span>
+              <span>Modo offline por módulo: {offlineCachedCount} / {offlineTotal}</span>
               <span className={`badge ${offlineTotal > 0 && offlineCachedCount >= offlineTotal ? 'b-ok' : 'b-neutral'}`}>
                 {offlineTotal > 0 && offlineCachedCount >= offlineTotal
                   ? 'Todo listo offline'
@@ -385,7 +414,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     style={{
                       width: `${computeOfflinePercent(offlineDownload.done, offlineDownload.total)}%`,
                       height: '100%',
-                      background: 'var(--green)',
+                      background: 'var(--primary)',
                       borderRadius: '999px',
                       transition: 'width 150ms ease',
                     }}
@@ -408,22 +437,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Cancelar descarga
               </button>
             ) : (
-              <button
-                type="button"
-                className={`btn ${offlineTotal > 0 && offlineCachedCount >= offlineTotal ? 'btn-sec' : 'btn-green'} btn-sm`}
-                style={{width: '100%'}}
-                disabled={offlineTotal === 0 || offlineCachedCount >= offlineTotal}
-                onClick={onDownloadAllOffline}
-              >
-                {offlineTotal > 0 && offlineCachedCount >= offlineTotal
-                  ? 'Todos los catálogos guardados offline'
-                  : offlineCachedCount > 0
-                    ? `Descargar faltantes (${offlineTotal - offlineCachedCount})`
-                    : `Descargar todo para modo offline (~${estimatedTotalMb} MB)`}
-              </button>
+              <div style={{display: 'flex', flexDirection: 'column', gap: '6px'}}>
+                <div className="grid-2" style={{gap: '6px'}}>
+                  {moduleStats.count2R > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-sec btn-sm tabular-nums"
+                      style={{
+                        borderColor: '#0B5ED7',
+                        color: moduleStats.cov2R.cached >= moduleStats.cov2R.total && moduleStats.cov2R.total > 0 ? 'var(--muted)' : '#0B5ED7',
+                      }}
+                      disabled={moduleStats.cov2R.total === 0 || moduleStats.cov2R.cached >= moduleStats.cov2R.total}
+                      onClick={() => onDownloadSegmentOffline(['2R'], `Módulo 2R (${moduleStats.count2R} catálogos)`)}
+                    >
+                      {moduleStats.cov2R.total > 0 && moduleStats.cov2R.cached >= moduleStats.cov2R.total
+                        ? `2R listo (${moduleStats.cov2R.cached})`
+                        : `2R (${moduleStats.cov2R.cached}/${moduleStats.cov2R.total} · ~${moduleStats.est2RMb} MB)`}
+                    </button>
+                  )}
+                  {(moduleStats.count3R + moduleStats.count4R) > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-sec btn-sm tabular-nums"
+                      style={{
+                        borderColor: '#15803D',
+                        color: moduleStats.cov34.cached >= moduleStats.cov34.total && moduleStats.cov34.total > 0 ? 'var(--muted)' : '#15803D',
+                      }}
+                      disabled={moduleStats.cov34.total === 0 || moduleStats.cov34.cached >= moduleStats.cov34.total}
+                      onClick={() =>
+                        onDownloadSegmentOffline(
+                          ['3R', '4R'],
+                          `Módulo 3R y 4R (${moduleStats.count3R + moduleStats.count4R} catálogos)`,
+                        )
+                      }
+                    >
+                      {moduleStats.cov34.total > 0 && moduleStats.cov34.cached >= moduleStats.cov34.total
+                        ? `3R/4R listo (${moduleStats.cov34.cached})`
+                        : `3R/4R (${moduleStats.cov34.cached}/${moduleStats.cov34.total} · ~${moduleStats.est34Mb} MB)`}
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className={`btn ${offlineTotal > 0 && offlineCachedCount >= offlineTotal ? 'btn-sec' : 'btn-green'} btn-sm`}
+                  style={{width: '100%'}}
+                  disabled={offlineTotal === 0 || offlineCachedCount >= offlineTotal}
+                  onClick={onDownloadAllOffline}
+                >
+                  {offlineTotal > 0 && offlineCachedCount >= offlineTotal
+                    ? 'Todos los catálogos guardados offline'
+                    : offlineCachedCount > 0
+                      ? `Descargar faltantes (${offlineTotal - offlineCachedCount})`
+                      : `Descargar todo para modo offline (~${estimatedTotalMb} MB)`}
+                </button>
+              </div>
             )}
             <div style={{fontSize: '11px', color: 'var(--muted)', marginTop: '6px'}}>
-              Tip: también puedes descargar solo un catálogo específico desde la pestaña <strong>Catálogos</strong>.
+              Tip: también puedes descargar solo un catálogo específico o un segmento desde <strong>Catálogos</strong>.
             </div>
           </div>
 
@@ -445,11 +515,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <span className="badge b-ok tabular-nums">{index.catalogs.length} cargado(s)</span>
           </div>
           <p style={{fontSize: '12.5px', color: 'var(--muted)', margin: '0 0 10px 0'}}>
-            El índice se guarda en IndexedDB y verifica actualizaciones automáticamente cuando hay conexión.
+            El índice se guarda en IndexedDB por módulos (2R y 3R/4R) y verifica actualizaciones automáticamente cuando hay conexión.
           </p>
 
           <div className="subcard tabular-nums" style={{fontSize: '12.5px'}}>
-            <div><strong>Láminas:</strong> {index.plates.length} · <strong>Piezas:</strong> {index.parts.length.toLocaleString('es-MX')}</div>
+            <div>
+              <strong>2R:</strong> {moduleStats.count2R} · <strong>3R:</strong> {moduleStats.count3R} · <strong>4R:</strong> {moduleStats.count4R}
+            </div>
+            <div><strong>Láminas:</strong> {index.plates.length.toLocaleString('es-MX')} · <strong>Piezas:</strong> {index.parts.length.toLocaleString('es-MX')}</div>
             <div><strong>Reemplazos:</strong> {index.replacements.length} · <strong>Kits:</strong> {index.kits.length}</div>
             <div style={{color: 'var(--muted)', marginTop: '2px'}}>
               Actualizado: {new Date(index.generatedAt).toLocaleString('es-MX')}
@@ -469,22 +542,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             placeholder="./catalog-data/"
           />
 
-          <div className="grid-2">
+          <div style={{display: 'flex', flexDirection: 'column', gap: '8px'}}>
             <button
               type="button"
               className="btn btn-pri btn-sm"
+              style={{width: '100%'}}
               disabled={loadingUrl}
               onClick={() => void handleSaveAndReload()}
             >
-              {loadingUrl ? 'Actualizando…' : 'Actualizar desde URL'}
+              {loadingUrl ? 'Actualizando…' : 'Actualizar desde URL (manifiesto 2R + 3R/4R)'}
             </button>
-            <button
-              type="button"
-              className="btn btn-sec btn-sm"
-              onClick={() => fileRef.current?.click()}
-            >
-              Importar JSON local
-            </button>
+            <div className="grid-2" style={{gap: '6px'}}>
+              <button
+                type="button"
+                className="btn btn-sec btn-sm"
+                onClick={() => {
+                  setImportMode('merge');
+                  fileRef.current?.click();
+                }}
+              >
+                + Agregar / Combinar JSON
+              </button>
+              <button
+                type="button"
+                className="btn btn-sec btn-sm"
+                onClick={() => {
+                  setImportMode('replace');
+                  fileRef.current?.click();
+                }}
+              >
+                Reemplazar índice JSON
+              </button>
+            </div>
+            <div style={{fontSize: '11px', color: 'var(--muted)'}}>
+              Usa <strong>+ Agregar / Combinar JSON</strong> para cargar catálogos nuevos sin borrar los ya existentes.
+            </div>
             <input
               ref={fileRef}
               type="file"

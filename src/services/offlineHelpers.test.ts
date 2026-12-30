@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   collectCatalogAssetPaths,
+  collectSegmentAssetPaths,
   computeOfflineCoverage,
   computeOfflinePercent,
 } from './offlineHelpers';
@@ -27,6 +28,15 @@ const SAMPLE_INDEX: MasterCatalogIndex = {
       plateCount: 1,
       partCount: 1,
       coverPath: 'covers/cat_b.webp',
+      updatedAt: '2026-01-01T00:00:00Z',
+    },
+    {
+      id: 'cat_2r',
+      name: 'Pulsar 2R',
+      segment: '2R',
+      plateCount: 1,
+      partCount: 1,
+      coverPath: 'covers/cat_2r.webp',
       updatedAt: '2026-01-01T00:00:00Z',
     },
   ],
@@ -64,6 +74,17 @@ const SAMPLE_INDEX: MasterCatalogIndex = {
       height: 100,
       pdfSpreadPages: [1],
     },
+    {
+      id: 'p4',
+      catalogId: 'cat_2r',
+      plateNo: '1',
+      titleEn: 'P4',
+      titleEs: 'L4',
+      imagePath: 'plates/cat_2r/p4.webp',
+      width: 100,
+      height: 100,
+      pdfSpreadPages: [1],
+    },
   ],
   parts: [],
   replacements: [],
@@ -75,13 +96,28 @@ test('collectCatalogAssetPaths deduplicates shared covers and plate paths', () =
   assert.deepEqual(paths, [
     'covers/cat_a.webp',
     'covers/cat_b.webp',
+    'covers/cat_2r.webp',
+    'plates/cat_a/p1.webp',
+    'plates/cat_b/p3.webp',
+    'plates/cat_2r/p4.webp',
+  ]);
+});
+
+test('collectSegmentAssetPaths filters covers and plates by module segments', () => {
+  assert.deepEqual(collectSegmentAssetPaths(SAMPLE_INDEX, ['2R']), [
+    'covers/cat_2r.webp',
+    'plates/cat_2r/p4.webp',
+  ]);
+  assert.deepEqual(collectSegmentAssetPaths(SAMPLE_INDEX, ['3R', '4R']), [
+    'covers/cat_a.webp',
+    'covers/cat_b.webp',
     'plates/cat_a/p1.webp',
     'plates/cat_b/p3.webp',
   ]);
 });
 
 test('computeOfflineCoverage reports cached count and missing paths accurately', () => {
-  const paths = collectCatalogAssetPaths(SAMPLE_INDEX);
+  const paths = collectSegmentAssetPaths(SAMPLE_INDEX, ['3R', '4R']);
   const cached = new Set(['./catalog-data/covers/cat_a.webp', './catalog-data/plates/cat_a/p1.webp']);
   const cov = computeOfflineCoverage(paths, './catalog-data/', cached);
   assert.equal(cov.total, 4);

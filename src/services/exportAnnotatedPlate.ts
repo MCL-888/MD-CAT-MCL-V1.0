@@ -1,6 +1,6 @@
 import type {AdvisorContact, CatalogMeta, PartEntry, PlateInfo, PlatePin} from '../types/catalog';
 import {hasAdvisorContactInfo} from './appSettings';
-import {isQtyActive} from './searchLogic';
+import {formatPartQtyInline} from './searchLogic';
 import {codesMatch} from './pinHelpers';
 import {drawPinMarkerOnCanvas} from './drawPinCanvas';
 
@@ -102,22 +102,47 @@ export async function renderAnnotatedPlatePng(params: {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D no disponible.');
 
+  const is2R = catalog.segment === '2R';
+  const pal = is2R
+    ? {
+        headerBg: '#091E3A',
+        headerSub: '#7DD3FC',
+        border: '#CBD5E1',
+        legendBg: '#F6F8FB',
+        text: '#10223B',
+        muted: '#5A6E89',
+        advBg: '#EFF6FF',
+        advBorder: '#93C5FD',
+        advAccent: '#0B5ED7',
+      }
+    : {
+        headerBg: '#0A2E20',
+        headerSub: '#6EE7B7',
+        border: '#CBE0D4',
+        legendBg: '#F6FAF7',
+        text: '#0F261C',
+        muted: '#4B6B5B',
+        advBg: '#ECFDF5',
+        advBorder: '#86EFAC',
+        advAccent: '#15803D',
+      };
+
   // Background
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, canvasW, canvasH);
 
   // Header bar
-  ctx.fillStyle = '#0A2E20';
+  ctx.fillStyle = pal.headerBg;
   ctx.fillRect(0, 0, canvasW, headerH);
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '800 34px "Barlow Semi Condensed", system-ui, sans-serif';
-  ctx.fillText(truncateText(ctx, `MD CATÁLOGOS  ·  ${catalog.name}`, innerW), pad, 48);
-  ctx.fillStyle = '#6EE7B7';
+  ctx.fillText(truncateText(ctx, `MD CATÁLOGOS  ·  ${catalog.segment} · ${catalog.name}`, innerW), pad, 48);
+  ctx.fillStyle = pal.headerSub;
   ctx.font = '600 22px "Barlow", system-ui, sans-serif';
   ctx.fillText(truncateText(ctx, `Lámina ${plate.plateNo} — ${plate.titleEs}`, innerW), pad, 84);
 
   // Diagram border & image
-  ctx.strokeStyle = '#CBE0D4';
+  ctx.strokeStyle = pal.border;
   ctx.lineWidth = 2;
   ctx.strokeRect(drawX - 1, drawY - 1, drawW + 2, drawH + 2);
   ctx.drawImage(img, drawX, drawY, drawW, drawH);
@@ -150,20 +175,20 @@ export async function renderAnnotatedPlatePng(params: {
   // Legend list of selected codes
   if (selectedParts.length > 0) {
     const boxH = legendHeaderH + selectedParts.length * rowH + 10;
-    ctx.fillStyle = '#F6FAF7';
-    ctx.strokeStyle = '#CBE0D4';
+    ctx.fillStyle = pal.legendBg;
+    ctx.strokeStyle = pal.border;
     ctx.lineWidth = 1.5;
     drawRoundedRect(ctx, pad, cursorY, innerW, boxH, 14);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#0A2E20';
+    ctx.fillStyle = pal.headerBg;
     ctx.font = '800 21px "Barlow Semi Condensed", system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(`CÓDIGOS SELECCIONADOS (${selectedParts.length})`, pad + 22, cursorY + 26);
 
-    let ly = cursorY + legendHeaderH;
+    const ly = cursorY + legendHeaderH;
     ctx.font = '800 18px ui-monospace, Menlo, monospace';
     const maxCodeW = selectedParts.reduce((max, p) => Math.max(max, ctx.measureText(p.code).width), 0);
     const descX = Math.max(pad + 260, pad + 96 + Math.ceil(maxCodeW) + 24);
@@ -171,10 +196,10 @@ export async function renderAnnotatedPlatePng(params: {
     for (let i = 0; i < selectedParts.length; i++) {
       const part = selectedParts[i];
       const ry = ly + i * rowH;
-      const color = colorByCode.get(part.code) || '#15803D';
+      const color = colorByCode.get(part.code) || pal.advAccent;
 
       if (i > 0) {
-        ctx.strokeStyle = '#DCEBE3';
+        ctx.strokeStyle = pal.border;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(pad + 18, ry);
@@ -194,28 +219,24 @@ export async function renderAnnotatedPlatePng(params: {
 
       // Part code
       ctx.textAlign = 'left';
-      ctx.fillStyle = part.lpgOnly ? '#DC2626' : '#0F261C';
+      ctx.fillStyle = part.lpgOnly ? '#DC2626' : pal.text;
       ctx.font = '800 18px ui-monospace, Menlo, monospace';
       ctx.fillText(part.code, pad + 96, ry + 22.5);
 
-      // Qty summary (measure first so description truncates safely)
-      const qParts: string[] = [];
-      if (isQtyActive(part.qty.pet)) qParts.push(`PET:${part.qty.pet}`);
-      if (isQtyActive(part.qty.cng)) qParts.push(`CNG:${part.qty.cng}`);
-      if (isQtyActive(part.qty.lpg)) qParts.push(`LPG:${part.qty.lpg}`);
-      const qtyStr = qParts.join('  ') || '—';
+      // Dynamic Qty summary (measure first so description truncates safely)
+      const qtyStr = formatPartQtyInline(part) || '—';
       ctx.font = '700 16px ui-monospace, Menlo, monospace';
       const qtyW = ctx.measureText(qtyStr).width + 24;
 
       // Description
-      ctx.fillStyle = '#1F4334';
+      ctx.fillStyle = pal.text;
       ctx.font = '600 17px "Barlow", system-ui, sans-serif';
       const descMaxW = Math.max(120, pad + innerW - 22 - qtyW - descX);
       ctx.fillText(truncateText(ctx, part.descEs || part.descEn, descMaxW), descX, ry + 22.5);
 
       // Qty right-aligned
       ctx.textAlign = 'right';
-      ctx.fillStyle = part.lpgOnly ? '#DC2626' : '#4B6B5B';
+      ctx.fillStyle = part.lpgOnly ? '#DC2626' : pal.muted;
       ctx.font = '700 16px ui-monospace, Menlo, monospace';
       ctx.fillText(qtyStr, pad + innerW - 22, ry + 22.5);
     }
@@ -226,15 +247,15 @@ export async function renderAnnotatedPlatePng(params: {
   // Optional Advisor Contact Strip
   if (showAdvisor && advisor) {
     drawRoundedRect(ctx, pad, cursorY, innerW, advisorH, 12);
-    ctx.fillStyle = '#ECFDF5';
+    ctx.fillStyle = pal.advBg;
     ctx.fill();
-    ctx.strokeStyle = '#86EFAC';
+    ctx.strokeStyle = pal.advBorder;
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = '#15803D';
+    ctx.fillStyle = pal.advAccent;
     ctx.font = '800 13px "Barlow", system-ui, sans-serif';
     ctx.fillText('ASESOR DE CONTACTO', pad + 22, cursorY + 23);
 
@@ -247,12 +268,12 @@ export async function renderAnnotatedPlatePng(params: {
       .filter(Boolean)
       .join('  ·  ');
 
-    ctx.fillStyle = '#0A2E20';
+    ctx.fillStyle = pal.headerBg;
     ctx.font = '800 18px "Barlow", system-ui, sans-serif';
     ctx.fillText(truncateText(ctx, primaryLine || secondaryLine, innerW - 44), pad + 22, cursorY + 46);
 
     if (primaryLine && secondaryLine) {
-      ctx.fillStyle = '#1F4334';
+      ctx.fillStyle = pal.text;
       ctx.font = '600 15px "Barlow", system-ui, sans-serif';
       ctx.fillText(truncateText(ctx, secondaryLine, innerW - 44), pad + 22, cursorY + 66);
     }

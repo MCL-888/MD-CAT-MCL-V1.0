@@ -23,7 +23,14 @@ import {
   toggleSelectedCode,
   upsertPlatePin,
 } from '../services/pinHelpers';
-import {isQtyActive, normalizePartCode, stripLeadingZeros} from '../services/searchLogic';
+import {
+  formatPartQtyInline,
+  formatQtyColumnLabel,
+  getPlateQtyColumns,
+  isQtyActive,
+  normalizePartCode,
+  stripLeadingZeros,
+} from '../services/searchLogic';
 import {copyTextToClipboard} from '../services/clipboard';
 import {CopyCodeButton} from './CopyCodeButton';
 import {HdCardModal} from './HdCardModal';
@@ -274,6 +281,11 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
       setActivePinTarget(next);
     }
   }, [pinMode, selectedCodes, activePinTarget, pins]);
+
+  const qtyCols = useMemo(
+    () => (plate && catalog ? getPlateQtyColumns(plate, catalog) : ['pet', 'cng', 'lpg']),
+    [plate, catalog],
+  );
 
   if (!plate || !catalog) {
     return (
@@ -610,7 +622,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
             </button>
             <button
               type="button"
-              className="btn btn-green btn-sm"
+              className={`btn ${catalog.segment === '2R' ? 'btn-pri' : 'btn-green'} btn-sm`}
               disabled={!selectedEntry}
               onClick={() => selectedEntry && onExportCard(selectedEntry, imgUrl, pins)}
             >
@@ -852,7 +864,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
       </div>
 
       {/* Barra de selección múltiple y señaladores */}
-      <div className={`card ${selectedParts.length > 0 ? '' : 'cyan'}`} style={{padding: '12px 14px', marginBottom: '12px'}}>
+      <div className={`card ${selectedParts.length > 0 ? '' : segMeta.cardClass}`} style={{padding: '12px 14px', marginBottom: '12px'}}>
         <div className="sel-toolbar-top">
           <div style={{minWidth: 0, flex: '1 1 260px'}}>
             <div style={{fontSize: '12.5px', fontWeight: 800, color: 'var(--text)'}}>
@@ -903,7 +915,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
               <>
                 <button
                   type="button"
-                  className="btn btn-green btn-sm"
+                  className={`btn ${catalog.segment === '2R' ? 'btn-pri' : 'btn-green'} btn-sm`}
                   disabled={!imgUrl || exportingPlate}
                   onClick={() => void handleExportAnnotatedPlate('png')}
                 >
@@ -991,7 +1003,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
       {/* Pieza activa seleccionada para exportación rápida */}
       {selectedEntry && (
         <div
-          className={`card ${selectedEntry.lpgOnly ? 'red' : 'green'}`}
+          className={`card ${selectedEntry.lpgOnly ? 'red' : segMeta.cardClass}`}
           style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', padding: '10px 14px', marginBottom: '12px'}}
         >
           <div style={{minWidth: 0, flex: '1 1 240px'}}>
@@ -1017,7 +1029,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
 
           <button
             type="button"
-            className="btn btn-green btn-sm"
+            className={`btn ${catalog.segment === '2R' ? 'btn-pri' : 'btn-green'} btn-sm`}
             onClick={() => onExportCard(selectedEntry, imgUrl, pins)}
           >
             Generar Ficha HD
@@ -1068,9 +1080,11 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
                 <th>No.</th>
                 <th>No. Parte</th>
                 <th>Descripción (ES) / Description (EN)</th>
-                <th style={{textAlign: 'center'}}>PET</th>
-                <th style={{textAlign: 'center'}}>CNG</th>
-                <th style={{textAlign: 'center'}}>LPG</th>
+                {qtyCols.map((col) => (
+                  <th key={col} style={{textAlign: 'center'}}>
+                    {formatQtyColumnLabel(col)}
+                  </th>
+                ))}
                 <th>Notas</th>
               </tr>
             </thead>
@@ -1118,15 +1132,18 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
                       <div style={{fontWeight: 600, color: 'var(--text)'}}>{part.descEs}</div>
                       <div style={{fontSize: '11.5px', color: 'var(--muted)'}}>{part.descEn}</div>
                     </td>
-                    <td className="tabular-nums" style={{textAlign: 'center'}}>
-                      {isQtyActive(part.qty.pet) ? part.qty.pet : '—'}
-                    </td>
-                    <td className="tabular-nums" style={{textAlign: 'center'}}>
-                      {isQtyActive(part.qty.cng) ? part.qty.cng : '—'}
-                    </td>
-                    <td className="tabular-nums lpg-cell" style={{textAlign: 'center'}}>
-                      {isQtyActive(part.qty.lpg) ? part.qty.lpg : '—'}
-                    </td>
+                    {qtyCols.map((col) => {
+                      const val = part.qty?.[col];
+                      return (
+                        <td
+                          key={col}
+                          className={`tabular-nums${col === 'lpg' ? ' lpg-cell' : ''}`}
+                          style={{textAlign: 'center'}}
+                        >
+                          {isQtyActive(val) ? val : '—'}
+                        </td>
+                      );
+                    })}
                     <td style={{fontSize: '11.5px', color: 'var(--muted)', maxWidth: '170px'}}>
                       {part.notes || ''}
                     </td>
@@ -1135,7 +1152,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
               })}
               {filteredParts.length === 0 && (
                 <tr>
-                  <td colSpan={8} style={{textAlign: 'center', padding: '18px', color: 'var(--muted)'}}>
+                  <td colSpan={5 + qtyCols.length} style={{textAlign: 'center', padding: '18px', color: 'var(--muted)'}}>
                     Ninguna fila coincide con “{tableFilter}”.
                   </td>
                 </tr>
@@ -1157,11 +1174,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
                 Boolean(normHighlight) &&
                 (part.code === normHighlight || stripLeadingZeros(part.code) === strippedHighlight);
               const rowColor = colorByCode.get(part.code);
-              const qtyParts = [
-                isQtyActive(part.qty.pet) ? `PET: ${part.qty.pet}` : '',
-                isQtyActive(part.qty.cng) ? `CNG: ${part.qty.cng}` : '',
-                isQtyActive(part.qty.lpg) ? `LPG: ${part.qty.lpg}` : '',
-              ].filter(Boolean);
+              const qtyText = formatPartQtyInline(part);
 
               return (
                 <div
@@ -1213,7 +1226,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
 
                   <div className="pv-part-foot">
                     <div className="mono tabular-nums" style={{fontSize: '11.5px', fontWeight: 700, color: part.lpgOnly ? 'var(--red-text)' : 'var(--muted)'}}>
-                      {qtyParts.length > 0 ? qtyParts.join(' · ') : '—'}
+                      {qtyText || '—'}
                       {part.notes ? ` · ${part.notes}` : ''}
                     </div>
                     <button

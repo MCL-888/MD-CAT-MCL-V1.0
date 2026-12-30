@@ -1,4 +1,4 @@
-import type {MasterCatalogIndex} from '../types/catalog';
+import type {MasterCatalogIndex, Segment} from '../types/catalog';
 import {resolveCatalogAssetUrl} from './searchLogic';
 
 /**
@@ -11,6 +11,30 @@ export function collectCatalogAssetPaths(index: MasterCatalogIndex): string[] {
     if (p) seen.add(p);
   }
   for (const plate of index.plates) {
+    const p = (plate.imagePath || '').trim();
+    if (p) seen.add(p);
+  }
+  return Array.from(seen);
+}
+
+/**
+ * Collects all unique cover and plate image paths for a specific set of segments (e.g. ['2R'] or ['3R','4R']).
+ */
+export function collectSegmentAssetPaths(
+  index: MasterCatalogIndex,
+  segments: readonly Segment[],
+): string[] {
+  const segSet = new Set<Segment>(segments);
+  const catIds = new Set<string>();
+  const seen = new Set<string>();
+  for (const cat of index.catalogs) {
+    if (!segSet.has(cat.segment)) continue;
+    catIds.add(cat.id);
+    const p = (cat.coverPath || '').trim();
+    if (p) seen.add(p);
+  }
+  for (const plate of index.plates) {
+    if (!catIds.has(plate.catalogId)) continue;
     const p = (plate.imagePath || '').trim();
     if (p) seen.add(p);
   }

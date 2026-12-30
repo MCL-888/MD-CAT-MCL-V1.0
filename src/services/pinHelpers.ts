@@ -85,11 +85,15 @@ export function formatSelectionSummaryText(
   parts: PartEntry[],
 ): string {
   const lines = [`${catalogName} · Lámina ${plateNo}: ${plateTitleEs}`];
+  const stdLabels: Record<string, string> = {pet: 'PET', cng: 'CNG', lpg: 'LPG'};
   for (const p of parts) {
     const qtyParts: string[] = [];
-    if (isQtyActive(p.qty.pet)) qtyParts.push(`PET:${p.qty.pet}`);
-    if (isQtyActive(p.qty.cng)) qtyParts.push(`CNG:${p.qty.cng}`);
-    if (isQtyActive(p.qty.lpg)) qtyParts.push(`LPG:${p.qty.lpg}`);
+    for (const [k, v] of Object.entries(p.qty || {})) {
+      if (isQtyActive(v)) {
+        const lbl = stdLabels[k.toLowerCase()] || k;
+        qtyParts.push(`${lbl}:${String(v).trim()}`);
+      }
+    }
     const qtyStr = qtyParts.length ? ` [${qtyParts.join(' / ')}]` : '';
     const figStr = p.figNo ? `#${p.figNo} · ` : '';
     lines.push(`- ${figStr}${p.code} — ${p.descEs || p.descEn}${qtyStr}`);

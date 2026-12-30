@@ -13,7 +13,7 @@ import type {
 } from '../types/catalog';
 import {SEGMENT_META, TONE_HEX} from '../types/catalog';
 import {hasAdvisorContactInfo} from './appSettings';
-import {isQtyActive} from './searchLogic';
+import {getPartQtyEntries, isQtyActive} from './searchLogic';
 import {codesMatch, formatDiagramPartBadge} from './pinHelpers';
 import {drawPinMarkerOnCanvas} from './drawPinCanvas';
 
@@ -144,8 +144,50 @@ export async function renderTechnicalCardPng(
   const IW = CARD_W - PAD * 2; // 888
 
   const segMeta = SEGMENT_META[catalog.segment];
+  const is2R = catalog.segment === '2R';
   const isLpgOnly = Boolean(entry.lpgOnly || group?.fuels.lpgOnly);
   const showAdvisor = hasAdvisorContactInfo(advisor);
+
+  // Dynamic Blue (2R) vs Green (3R/4R) Canvas palette
+  const PAL = is2R
+    ? {
+        bg: '#EEF2F7',
+        border: '#CBD5E1',
+        headerBg: '#091E3A',
+        badgeGradA: '#0B5ED7',
+        badgeGradB: '#00B4D8',
+        brandSub: '#7DD3FC',
+        headerSub: '#DBEAFE',
+        pillBorder: 'rgba(125,211,252,0.45)',
+        pillText: '#E0F2FE',
+        specBg: '#F6F8FB',
+        text: '#10223B',
+        muted: '#5A6E89',
+        chipOffBg: '#E2E8F0',
+        advisorBg: '#EFF6FF',
+        advisorBorder: '#93C5FD',
+        advisorAccent: '#0B5ED7',
+        shadow: 'rgba(9, 30, 58, 0.14)',
+      }
+    : {
+        bg: '#F1F6F3',
+        border: '#CBE0D4',
+        headerBg: '#0A2E20',
+        badgeGradA: '#15803D',
+        badgeGradB: '#10B981',
+        brandSub: '#34D399',
+        headerSub: '#D1FAE5',
+        pillBorder: 'rgba(110,231,183,0.45)',
+        pillText: '#DCFCE7',
+        specBg: '#F6FAF7',
+        text: '#0F261C',
+        muted: '#4B6B5B',
+        chipOffBg: '#E4EFE8',
+        advisorBg: '#ECFDF5',
+        advisorBorder: '#86EFAC',
+        advisorAccent: '#15803D',
+        shadow: 'rgba(10, 46, 32, 0.14)',
+      };
 
   const mCanvas = document.createElement('canvas');
   mCanvas.width = W;
@@ -161,7 +203,41 @@ export async function renderTechnicalCardPng(
   const esLines = wrapText(mctx, entry.descEs || entry.descEn, IW - 220);
   mctx.font = `500 15px ${FONT_BODY}`;
   const enLines = wrapText(mctx, `EN: ${entry.descEn || entry.descEs}`, IW - 220);
-  const specBoxH = Math.max(118, 46 + esLines.length * 26 + enLines.length * 20 + 28);
+
+  // Build quantity chips dynamically (PET/CNG/LPG for 3R/4R, model columns for 2R)
+  const qtyChips: {label: string; active: boolean; bg: string; fg: string}[] = is2R
+    ? getPartQtyEntries(entry).slice(0, 4).map((q) => ({
+        label: `${q.label}: ${q.value}`,
+        active: q.active,
+        bg: '#DBEAFE',
+        fg: '#0847A6',
+      }))
+    : [
+        {
+          label: `PET: ${isQtyActive(entry.qty.pet) ? entry.qty.pet : '—'}`,
+          active: isQtyActive(entry.qty.pet),
+          bg: '#CCFBF1',
+          fg: '#0F766E',
+        },
+        {
+          label: `CNG: ${isQtyActive(entry.qty.cng) ? entry.qty.cng : '—'}`,
+          active: isQtyActive(entry.qty.cng),
+          bg: '#DCFCE7',
+          fg: '#15803D',
+        },
+        {
+          label: `LPG: ${isQtyActive(entry.qty.lpg) ? entry.qty.lpg : '—'}`,
+          active: isQtyActive(entry.qty.lpg),
+          bg: isLpgOnly ? '#FEE2E2' : '#EDE9FE',
+          fg: isLpgOnly ? '#DC2626' : '#6D28D9',
+        },
+      ];
+  if (is2R && qtyChips.length === 0) {
+    qtyChips.push({label: 'Cant.: —', active: false, bg: '#DBEAFE', fg: '#0847A6'});
+  }
+
+  const chipsHeight = 32 + qtyChips.length * 29 + 10;
+  const specBoxH = Math.max(118, chipsHeight, 46 + esLines.length * 26 + enLines.length * 20 + 28);
 
   // Compatibility block
   const compatList = group?.occurrences || [{entry, catalog, plate}];
@@ -212,12 +288,12 @@ export async function renderTechnicalCardPng(
   ctx.scale(SCALE, SCALE);
 
   // Background
-  ctx.fillStyle = '#F1F6F3';
+  ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, W, totalH);
 
   // Main Card
   ctx.save();
-  ctx.shadowColor = 'rgba(10, 46, 32, 0.14)';
+  ctx.shadowColor = PAL.shadow;
   ctx.shadowBlur = 24;
   ctx.shadowOffsetY = 8;
   roundRect(ctx, CARD_X, OUTER, CARD_W, cardH, 20);
@@ -226,19 +302,19 @@ export async function renderTechnicalCardPng(
   ctx.restore();
 
   roundRect(ctx, CARD_X, OUTER, CARD_W, cardH, 20);
-  ctx.strokeStyle = '#CBE0D4';
+  ctx.strokeStyle = PAL.border;
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // --- Header Forest Green ---
+  // --- Header (Blue for 2R, Forest Green for 3R/4R) ---
   const top = OUTER;
   roundRect(ctx, CARD_X, top, CARD_W, headerH, [20, 20, 0, 0]);
-  ctx.fillStyle = '#0A2E20';
+  ctx.fillStyle = PAL.headerBg;
   ctx.fill();
 
   const grad = ctx.createLinearGradient(IX, top + 24, IX + 58, top + 82);
-  grad.addColorStop(0, '#15803D');
-  grad.addColorStop(1, '#10B981');
+  grad.addColorStop(0, PAL.badgeGradA);
+  grad.addColorStop(1, PAL.badgeGradB);
   roundRect(ctx, IX, top + 26, 58, 58, 14);
   ctx.fillStyle = grad;
   ctx.fill();
@@ -268,7 +344,7 @@ export async function renderTechnicalCardPng(
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = '#34D399';
+  ctx.fillStyle = PAL.brandSub;
   ctx.font = `800 12px ${FONT_BODY}`;
   ctx.fillText('REFACCIONES MD  ·  MD CATÁLOGOS', IX + 74, top + 34);
 
@@ -276,7 +352,7 @@ export async function renderTechnicalCardPng(
   ctx.font = `800 27px ${FONT_HEAD}`;
   ctx.fillText('FICHA TÉCNICA DE REFACCIÓN', IX + 74, top + 64);
 
-  ctx.fillStyle = '#D1FAE5';
+  ctx.fillStyle = PAL.headerSub;
   ctx.font = `500 14px ${FONT_BODY}`;
   const headerSub = truncateText(
     ctx,
@@ -298,10 +374,10 @@ export async function renderTechnicalCardPng(
   roundRect(ctx, dx, top + 60, dw, 26, 8);
   ctx.fillStyle = 'rgba(255,255,255,0.12)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(110,231,183,0.45)';
+  ctx.strokeStyle = PAL.pillBorder;
   ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.fillStyle = '#DCFCE7';
+  ctx.fillStyle = PAL.pillText;
   ctx.font = `700 12px ${FONT_BODY}`;
   ctx.fillText(dateStr, dx + dw / 2, top + 73.5);
   ctx.textBaseline = 'alphabetic';
@@ -312,7 +388,7 @@ export async function renderTechnicalCardPng(
   roundRect(ctx, IX, y, IW, diagFrameH, 14);
   ctx.fillStyle = '#FFFFFF';
   ctx.fill();
-  ctx.strokeStyle = '#CBE0D4';
+  ctx.strokeStyle = PAL.border;
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
@@ -339,13 +415,13 @@ export async function renderTechnicalCardPng(
           drawY: imgY,
           drawW: dwImg,
           drawH: dhImg,
-          color: matchingPin.color || (isLpgOnly ? TONE_HEX.red : '#15803D'),
+          color: matchingPin.color || (isLpgOnly ? TONE_HEX.red : segMeta.hex),
           scale: 0.9,
         });
       }
     }
   } else {
-    ctx.fillStyle = '#4B6B5B';
+    ctx.fillStyle = PAL.muted;
     ctx.font = `600 16px ${FONT_BODY}`;
     ctx.textAlign = 'center';
     ctx.fillText('Diagrama no disponible sin conexión', IX + IW / 2, y + diagFrameH / 2);
@@ -358,7 +434,7 @@ export async function renderTechnicalCardPng(
     const maxBadgeW = IW - 28;
     const fw = Math.min(maxBadgeW, ctx.measureText(diagramBadge).width + 26);
     roundRect(ctx, IX + 14, y + 14, fw, 32, 16);
-    ctx.fillStyle = isLpgOnly ? TONE_HEX.red : '#0A2E20';
+    ctx.fillStyle = isLpgOnly ? TONE_HEX.red : PAL.headerBg;
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.85)';
     ctx.lineWidth = 1.5;
@@ -373,9 +449,9 @@ export async function renderTechnicalCardPng(
 
   // --- Spec Hero Block ---
   roundRect(ctx, IX, y, IW, specBoxH, 14);
-  ctx.fillStyle = isLpgOnly ? '#FEF2F2' : '#F6FAF7';
+  ctx.fillStyle = isLpgOnly ? '#FEF2F2' : PAL.specBg;
   ctx.fill();
-  ctx.strokeStyle = isLpgOnly ? '#FCA5A5' : '#CBE0D4';
+  ctx.strokeStyle = isLpgOnly ? '#FCA5A5' : PAL.border;
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
@@ -384,64 +460,43 @@ export async function renderTechnicalCardPng(
   ctx.fill();
 
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#4B6B5B';
+  ctx.fillStyle = PAL.muted;
   ctx.font = `800 11px ${FONT_BODY}`;
   ctx.fillText('CÓDIGO DE PIEZA', IX + 22, y + 22);
 
-  ctx.fillStyle = isLpgOnly ? TONE_HEX.red : '#0A2E20';
+  ctx.fillStyle = isLpgOnly ? TONE_HEX.red : PAL.headerBg;
   ctx.font = `800 31px ${FONT_MONO}`;
   ctx.fillText(entry.code, IX + 22, y + 54);
 
   let dy = y + 80;
-  ctx.fillStyle = '#0F261C';
+  ctx.fillStyle = PAL.text;
   ctx.font = `700 20px ${FONT_BODY}`;
   for (const ln of esLines) {
     ctx.fillText(ln, IX + 22, dy);
     dy += 25;
   }
-  ctx.fillStyle = '#4B6B5B';
+  ctx.fillStyle = PAL.muted;
   ctx.font = `500 14.5px ${FONT_BODY}`;
   for (const ln of enLines) {
     ctx.fillText(ln, IX + 22, dy - 2);
     dy += 19;
   }
 
-  // Right side: Fuel chips
+  // Right side: Dynamic quantity / fuel chips
   const fxRight = IX + IW - 22;
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#4B6B5B';
+  ctx.fillStyle = PAL.muted;
   ctx.font = `800 10.5px ${FONT_BODY}`;
-  ctx.fillText('COMBUSTIBLE / CANT.', fxRight, y + 22);
-
-  const fuels: {label: string; active: boolean; bg: string; fg: string}[] = [
-    {
-      label: `PET: ${isQtyActive(entry.qty.pet) ? entry.qty.pet : '—'}`,
-      active: isQtyActive(entry.qty.pet),
-      bg: '#CCFBF1',
-      fg: '#0F766E',
-    },
-    {
-      label: `CNG: ${isQtyActive(entry.qty.cng) ? entry.qty.cng : '—'}`,
-      active: isQtyActive(entry.qty.cng),
-      bg: '#DCFCE7',
-      fg: '#15803D',
-    },
-    {
-      label: `LPG: ${isQtyActive(entry.qty.lpg) ? entry.qty.lpg : '—'}`,
-      active: isQtyActive(entry.qty.lpg),
-      bg: isLpgOnly ? '#FEE2E2' : '#EDE9FE',
-      fg: isLpgOnly ? '#DC2626' : '#6D28D9',
-    },
-  ];
+  ctx.fillText(is2R ? 'CANTIDAD / VERSIÓN' : 'COMBUSTIBLE / CANT.', fxRight, y + 22);
 
   let fy = y + 32;
-  for (const fl of fuels) {
+  for (const fl of qtyChips) {
     ctx.font = `800 12px ${FONT_BODY}`;
     const chipW = Math.max(92, ctx.measureText(fl.label).width + 20);
     roundRect(ctx, fxRight - chipW, fy, chipW, 24, 12);
-    ctx.fillStyle = fl.active ? fl.bg : '#E4EFE8';
+    ctx.fillStyle = fl.active ? fl.bg : PAL.chipOffBg;
     ctx.fill();
-    ctx.fillStyle = fl.active ? fl.fg : '#4B6B5B';
+    ctx.fillStyle = fl.active ? fl.fg : PAL.muted;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(fl.label, fxRight - chipW / 2, fy + 12.5);
@@ -455,18 +510,18 @@ export async function renderTechnicalCardPng(
   roundRect(ctx, IX, y, IW, compatH, 12);
   ctx.fillStyle = '#FFFFFF';
   ctx.fill();
-  ctx.strokeStyle = '#CBE0D4';
+  ctx.strokeStyle = PAL.border;
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
   roundRect(ctx, IX, y, IW, 34, [12, 12, 0, 0]);
-  ctx.fillStyle = '#0A2E20';
+  ctx.fillStyle = PAL.headerBg;
   ctx.fill();
   ctx.textAlign = 'left';
   ctx.fillStyle = '#FFFFFF';
   ctx.font = `800 12px ${FONT_BODY}`;
   const segParts = group
-    ? (['3R', '4R'] as const)
+    ? (['2R', '3R', '4R'] as const)
         .filter((s) => group.segmentCounts[s] > 0)
         .map((s) => `${s}: ${group.segmentCounts[s]}`)
     : [];
@@ -490,7 +545,7 @@ export async function renderTechnicalCardPng(
     const figW = figLabel ? ctx.measureText(figLabel).width + 16 : 0;
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#0F261C';
+    ctx.fillStyle = PAL.text;
     ctx.font = `700 13px ${FONT_BODY}`;
     const rowLabel = truncateText(
       ctx,
@@ -501,7 +556,7 @@ export async function renderTechnicalCardPng(
 
     if (figLabel) {
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#4B6B5B';
+      ctx.fillStyle = PAL.muted;
       ctx.font = `700 12px ${FONT_MONO}`;
       ctx.fillText(figLabel, IX + IW - 14, cy + 1);
     }
@@ -509,7 +564,7 @@ export async function renderTechnicalCardPng(
   }
   if (compatList.length > 6) {
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#4B6B5B';
+    ctx.fillStyle = PAL.muted;
     ctx.font = `600 12px ${FONT_BODY}`;
     ctx.fillText(`+ ${compatList.length - 6} coincidencias adicionales en índice`, IX + 14, cy);
   }
@@ -537,7 +592,7 @@ export async function renderTechnicalCardPng(
     for (const r of reps) {
       const pair = `${r.item.oldCode || '—'}  →  ${r.item.newCode || 'ELIMINADA'}`;
       const leftStr = `${r.dir}:  ${pair}`;
-      ctx.fillStyle = '#0F261C';
+      ctx.fillStyle = PAL.text;
       ctx.font = `700 12.5px ${FONT_MONO}`;
       const leftW = ctx.measureText(leftStr).width;
       ctx.fillText(leftStr, IX + 18, ry);
@@ -546,7 +601,7 @@ export async function renderTechnicalCardPng(
       if (rightRaw) {
         const rightMaxW = Math.max(80, IW - 36 - leftW - 14);
         ctx.textAlign = 'right';
-        ctx.fillStyle = '#4B6B5B';
+        ctx.fillStyle = PAL.muted;
         ctx.font = `600 11.5px ${FONT_BODY}`;
         ctx.fillText(truncateText(ctx, rightRaw, rightMaxW), IX + IW - 14, ry);
         ctx.textAlign = 'left';
@@ -579,7 +634,7 @@ export async function renderTechnicalCardPng(
       ctx.fillStyle = '#78350F';
       ctx.font = `800 13px ${FONT_MONO}`;
       ctx.fillText(k.kitCode, IX + 18, ky);
-      ctx.fillStyle = '#0F261C';
+      ctx.fillStyle = PAL.text;
       ctx.font = `600 12.5px ${FONT_BODY}`;
       const desc = truncateText(ctx, `${k.kitDescription} (${k.items.length} pzas.)`, IW - 144);
       ctx.fillText(desc, IX + 128, ky);
@@ -591,13 +646,13 @@ export async function renderTechnicalCardPng(
   // --- Technical Note ---
   if (noteH) {
     roundRect(ctx, IX, y, IW, noteH, 10);
-    ctx.fillStyle = '#F1F6F3';
+    ctx.fillStyle = PAL.bg;
     ctx.fill();
-    ctx.strokeStyle = '#CBE0D4';
+    ctx.strokeStyle = PAL.border;
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#1F4334';
+    ctx.fillStyle = PAL.text;
     ctx.font = `600 12.5px ${FONT_BODY}`;
     noteLines.forEach((ln, i) => ctx.fillText(ln, IX + 14, y + 22 + i * 18));
     y += noteH + 12;
@@ -606,18 +661,18 @@ export async function renderTechnicalCardPng(
   // --- Advisor Contact Strip (optional) ---
   if (showAdvisor && advisor) {
     roundRect(ctx, IX, y, IW, advisorH, 12);
-    ctx.fillStyle = '#ECFDF5';
+    ctx.fillStyle = PAL.advisorBg;
     ctx.fill();
-    ctx.strokeStyle = '#86EFAC';
+    ctx.strokeStyle = PAL.advisorBorder;
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
     roundRect(ctx, IX, y, 6, advisorH, [12, 0, 0, 12]);
-    ctx.fillStyle = '#15803D';
+    ctx.fillStyle = PAL.advisorAccent;
     ctx.fill();
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#15803D';
+    ctx.fillStyle = PAL.advisorAccent;
     ctx.font = `800 10.5px ${FONT_BODY}`;
     ctx.fillText('ASESOR DE CONTACTO', IX + 18, y + 18);
 
@@ -630,7 +685,7 @@ export async function renderTechnicalCardPng(
       .filter(Boolean)
       .join('  ·  ');
 
-    ctx.fillStyle = '#0A2E20';
+    ctx.fillStyle = PAL.headerBg;
     ctx.font = `800 14.5px ${FONT_BODY}`;
     ctx.fillText(
       truncateText(ctx, primaryLine || secondaryLine, IW - 34),
@@ -639,7 +694,7 @@ export async function renderTechnicalCardPng(
     );
 
     if (primaryLine && secondaryLine) {
-      ctx.fillStyle = '#1F4334';
+      ctx.fillStyle = PAL.text;
       ctx.font = `600 12.5px ${FONT_BODY}`;
       ctx.fillText(truncateText(ctx, secondaryLine, IW - 34), IX + 18, y + 54);
     }
@@ -648,7 +703,7 @@ export async function renderTechnicalCardPng(
   }
 
   // --- Footer ---
-  ctx.strokeStyle = '#CBE0D4';
+  ctx.strokeStyle = PAL.border;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(IX, y + 6);
@@ -656,7 +711,7 @@ export async function renderTechnicalCardPng(
   ctx.stroke();
 
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#4B6B5B';
+  ctx.fillStyle = PAL.muted;
   ctx.font = `700 12px ${FONT_BODY}`;
   ctx.fillText('MD Catálogos · Refacciones MD', IX, y + 28);
 

@@ -1,5 +1,12 @@
-import type {DiagramCacheStats, MasterCatalogIndex, PlatePin} from '../types/catalog';
-import {resolveCatalogAssetUrl, resolveIndexUrl, validateMasterIndex} from './searchLogic';
+import type {CatalogManifest, DiagramCacheStats, MasterCatalogIndex, PlatePin} from '../types/catalog';
+import {
+  mergeMasterIndexes,
+  resolveCatalogAssetUrl,
+  resolveCatalogBaseUrl,
+  resolveIndexUrl,
+  resolveManifestUrl,
+  validateMasterIndex,
+} from './searchLogic';
 
 const DB_NAME = 'md_catalogos_db';
 const DB_VERSION = 2;
@@ -163,21 +170,66 @@ export async function saveMasterIndex(index: MasterCatalogIndex): Promise<Master
   return validated;
 }
 
-export async function fetchAndStoreIndexFromUrl(baseUrlOrJsonUrl: string): Promise<MasterCatalogIndex> {
-  const indexUrl = resolveIndexUrl(baseUrlOrJsonUrl);
-  const res = await fetch(indexUrl, {cache: 'no-cache'});
+async function fetchShardJson(url: string, signal?: AbortSignal): Promise<MasterCatalogIndex> {
+  const res = await fetch(url, {cache: 'no-cache', signal});
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status} al leer ${indexUrl}`);
+    throw new Error(`HTTP ${res.status} al leer ${url}`);
   }
   const raw = await res.json();
-  const validated = validateMasterIndex(raw);
+  return validateMasterIndex(raw);
+}
+
+async function tryFetchManifest(
+  baseUrlOrJsonUrl: string,
+  signal?: AbortSignal,
+): Promise<CatalogManifest | null> {
+  const clean = String(baseUrlOrJsonUrl || '').trim();
+  if (/\.json(\?.*)?$/i.test(clean) && !/catalog_manifest\.json/i.test(clean)) {
+    return null;
+  }
+  try {
+    const manifestUrl = resolveManifestUrl(baseUrlOrJsonUrl);
+    const res = await fetch(manifestUrl, {cache: 'no-cache', signal});
+    if (!res.ok) return null;
+    const raw = (await res.json()) as Partial<CatalogManifest>;
+    if (!raw || !Array.isArray(raw.shards) || raw.shards.length === 0) return null;
+    return raw as CatalogManifest;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchAndStoreIndexFromUrl(baseUrlOrJsonUrl: string): Promise<MasterCatalogIndex> {
+  const manifest = await tryFetchManifest(baseUrlOrJsonUrl);
+  let validated: MasterCatalogIndex;
+
+  if (manifest && manifest.shards.length > 0) {
+    const base = resolveCatalogBaseUrl(
+      /catalog_manifest\.json/i.test(baseUrlOrJsonUrl)
+        ? baseUrlOrJsonUrl.replace(/catalog_manifest\.json.*$/i, '')
+        : baseUrlOrJsonUrl,
+    );
+    const shardPromises = manifest.shards.map((sh) => {
+      const shardUrl = `${base}${String(sh.path || '').replace(/^\/+/, '')}`;
+      return fetchShardJson(shardUrl);
+    });
+    const loadedShards = await Promise.all(shardPromises);
+    validated = mergeMasterIndexes(loadedShards);
+    if (manifest.generatedAt) {
+      validated.generatedAt = manifest.generatedAt;
+    }
+  } else {
+    const indexUrl = resolveIndexUrl(baseUrlOrJsonUrl);
+    validated = await fetchShardJson(indexUrl);
+  }
+
   await saveMasterIndex(validated);
   return validated;
 }
 
 /**
- * Checks in the background whether the remote catalog_index.json has newer data
- * than the currently cached index. Returns the new index only if changed.
+ * Checks in the background using the tiny catalog_manifest.json (~500 bytes)
+ * whether newer catalogs or shards exist on the server before downloading any big JSON.
  */
 export async function checkForRemoteIndexUpdate(
   baseUrlOrJsonUrl: string,
@@ -187,11 +239,22 @@ export async function checkForRemoteIndexUpdate(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
   try {
+    const manifest = await tryFetchManifest(baseUrlOrJsonUrl, controller.signal);
+    if (manifest && manifest.shards.length > 0) {
+      const remoteCatalogs = manifest.shards.reduce((s, sh) => s + (sh.catalogCount || 0), 0);
+      const remotePlates = manifest.shards.reduce((s, sh) => s + (sh.plateCount || 0), 0);
+      const remoteParts = manifest.shards.reduce((s, sh) => s + (sh.partCount || 0), 0);
+      const isDifferent =
+        (manifest.generatedAt && manifest.generatedAt !== current.generatedAt) ||
+        remoteCatalogs !== current.catalogs.length ||
+        remotePlates !== current.plates.length ||
+        remoteParts !== current.parts.length;
+      if (!isDifferent) return null;
+      return await fetchAndStoreIndexFromUrl(baseUrlOrJsonUrl);
+    }
+
     const indexUrl = resolveIndexUrl(baseUrlOrJsonUrl);
-    const res = await fetch(indexUrl, {cache: 'no-cache', signal: controller.signal});
-    if (!res.ok) return null;
-    const raw = await res.json();
-    const validated = validateMasterIndex(raw);
+    const validated = await fetchShardJson(indexUrl, controller.signal);
     const isDifferent =
       validated.generatedAt !== current.generatedAt ||
       validated.catalogs.length !== current.catalogs.length ||

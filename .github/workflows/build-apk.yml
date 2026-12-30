@@ -25,12 +25,17 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Instalar dependencias, validar y compilar web
+      - name: Instalar dependencias, validar y compilar web ligera para APK
+        env:
+          VITE_CATALOG_BASE_URL: https://mcl-888.github.io/MD-CAT-MCL-V1.0/catalog-data/
         run: |
           bun install
           bun run lint
           bun run test
           npx vite build --base=./
+          # Mantener el APK ligero (~6-8 MB): las láminas WebP e índices viven en GitHub Pages
+          # y se descargan bajo demanda o por módulo (2R / 3R-4R) a IndexedDB local offline
+          rm -rf dist/catalog-data
 
       - name: Instalar Capacitor Android y configurar MD Catálogos
         run: |

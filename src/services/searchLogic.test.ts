@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import {
   buildLookupMaps,
   buildPartGroupForCode,
-  countUnsupported2RCatalogs,
+  formatPartQtyInline,
+  getPartQtyEntries,
+  mergeMasterIndexes,
   normalizePartCode,
   parseCodeFromQueryString,
   resolveCatalogAssetUrl,
   resolveIndexUrl,
+  resolveManifestUrl,
   sanitizeRelativeAssetPath,
   searchCatalogIndex,
   stripLeadingZeros,
@@ -157,7 +160,7 @@ test('searchCatalogIndex matches leading-zero codes and computes compatibility a
   assert.equal(totalMatches, 1);
   assert.equal(groups[0].code, '01100342');
   assert.equal(groups[0].catalogCount, 2);
-  assert.deepEqual(groups[0].segmentCounts, {'3R': 1, '4R': 1});
+  assert.deepEqual(groups[0].segmentCounts, {'2R': 0, '3R': 1, '4R': 1});
 });
 
 test('searchCatalogIndex respects segment and LPG-only filters', () => {
@@ -186,10 +189,12 @@ test('replacements and kits link accurately to searched parts', () => {
   assert.equal(rod.inKits[0].kitCode, '36AA4032');
 });
 
-test('URL helpers support Cloudflare Pages relative and R2 absolute URLs', () => {
+test('URL helpers support relative, GitHub Pages, R2, and manifest URLs', () => {
   assert.equal(resolveIndexUrl('./catalog-data/'), './catalog-data/catalog_index.json');
   assert.equal(resolveIndexUrl('https://r2.md.mx/cats'), 'https://r2.md.mx/cats/catalog_index.json');
   assert.equal(resolveIndexUrl('https://r2.md.mx/custom.json'), 'https://r2.md.mx/custom.json');
+  assert.equal(resolveManifestUrl('./catalog-data/'), './catalog-data/catalog_manifest.json');
+  assert.equal(resolveManifestUrl('https://r2.md.mx/custom.json'), 'https://r2.md.mx/custom.json');
   assert.equal(
     resolveCatalogAssetUrl('https://r2.md.mx/cats', '/plates/a/p1.webp'),
     'https://r2.md.mx/cats/plates/a/p1.webp',
@@ -197,27 +202,28 @@ test('URL helpers support Cloudflare Pages relative and R2 absolute URLs', () =>
   assert.equal(parseCodeFromQueryString('?q=AA102093'), 'AA102093');
 });
 
-test('validateMasterIndex rejects malformed JSON, normalizes entries, and drops 2R catalogs', () => {
+test('validateMasterIndex accepts 2R catalogs, preserves dynamic quantities, and merges shards cleanly', () => {
   assert.throws(() => validateMasterIndex({foo: 'bar'}));
   const ok = validateMasterIndex(SAMPLE_INDEX);
   assert.equal(ok.parts.length, 5);
   assert.equal(ok.parts[3].lpgOnly, true);
 
-  const with2R = {
-    ...SAMPLE_INDEX,
+  const shard2R: MasterCatalogIndex = {
+    schemaVersion: 2,
+    generatedAt: '2026-12-29T00:00:00.000Z',
     catalogs: [
-      ...SAMPLE_INDEX.catalogs,
       {
         id: 'moto_2r',
-        name: 'Pulsar 2R',
+        name: 'Pulsar NS 200',
         segment: '2R',
+        family: 'Pulsar',
         plateCount: 1,
         partCount: 1,
-        updatedAt: '2026-12-19',
+        qtyColumns: ['NS', 'AS'],
+        updatedAt: '2026-12-29',
       },
     ],
     plates: [
-      ...SAMPLE_INDEX.plates,
       {
         id: 'moto_2r::p001',
         catalogId: 'moto_2r',
@@ -228,10 +234,10 @@ test('validateMasterIndex rejects malformed JSON, normalizes entries, and drops 
         width: 1280,
         height: 700,
         pdfSpreadPages: [1],
+        qtyColumns: ['NS', 'AS'],
       },
     ],
     parts: [
-      ...SAMPLE_INDEX.parts,
       {
         code: 'DH101010',
         catalogId: 'moto_2r',
@@ -239,15 +245,31 @@ test('validateMasterIndex rejects malformed JSON, normalizes entries, and drops 
         figNo: '1',
         descEn: '2R part',
         descEs: 'Pieza 2R',
-        qty: {pet: '1'},
+        qty: {NS: '2', AS: '1'},
       },
     ],
+    replacements: [],
+    kits: [],
   };
-  assert.equal(countUnsupported2RCatalogs(with2R), 1);
-  const filtered = validateMasterIndex(with2R);
-  assert.equal(filtered.catalogs.length, 2);
-  assert.equal(filtered.plates.length, 3);
-  assert.equal(filtered.parts.length, 5);
+
+  const validated2R = validateMasterIndex(shard2R);
+  assert.equal(validated2R.catalogs.length, 1);
+  assert.equal(validated2R.catalogs[0].segment, '2R');
+  assert.deepEqual(getPartQtyEntries(validated2R.parts[0]), [
+    {key: 'NS', label: 'NS', value: '2', active: true, isLpg: false},
+    {key: 'AS', label: 'AS', value: '1', active: true, isLpg: false},
+  ]);
+  assert.equal(formatPartQtyInline(validated2R.parts[0]), 'NS: 2 · AS: 1');
+
+  const merged = mergeMasterIndexes([ok, validated2R]);
+  assert.equal(merged.catalogs.length, 3);
+  assert.equal(merged.plates.length, 4);
+  assert.equal(merged.parts.length, 6);
+
+  const maps = buildLookupMaps(merged);
+  const res2R = searchCatalogIndex(merged, maps, 'DH101010', {segment: '2R'});
+  assert.equal(res2R.totalMatches, 1);
+  assert.equal(res2R.groups[0].segmentCounts['2R'], 1);
 });
 
 test('searchCatalogIndex surfaces kit-only and replacement-only codes', () => {
