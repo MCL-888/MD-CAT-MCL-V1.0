@@ -60,6 +60,24 @@ export function removePlatePin(pins: PlatePin[], code: string): PlatePin[] {
   return pins.filter((p) => !codesMatch(p.code, code));
 }
 
+export function formatPinCalloutLabel(pin: Pick<PlatePin, 'code' | 'figNo'>): string {
+  const fig = String(pin.figNo || '').trim();
+  const code = String(pin.code || '').trim();
+  if (fig && code) return `#${fig} · ${code}`;
+  if (code) return code;
+  if (fig) return `#${fig}`;
+  return '';
+}
+
+export function formatDiagramPartBadge(entry: Pick<PartEntry, 'code' | 'figNo'>): string {
+  const fig = String(entry.figNo || '').trim();
+  const code = String(entry.code || '').trim();
+  if (fig && code) return `Globo No. ${fig} · N/P ${code}`;
+  if (code) return `N/P ${code}`;
+  if (fig) return `Globo No. ${fig}`;
+  return '';
+}
+
 export function formatSelectionSummaryText(
   catalogName: string,
   plateNo: string,

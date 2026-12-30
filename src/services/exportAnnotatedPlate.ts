@@ -93,8 +93,21 @@ export async function renderAnnotatedPlatePng(params: {
   );
 
   for (const pin of activePins) {
+    const matchedPart = selectedParts.find((p) => codesMatch(p.code, pin.code));
     const color = colorByCode.get(pin.code) || pin.color || '#DC2626';
-    drawPinMarkerOnCanvas(ctx, {pin, drawX, drawY, drawW, drawH, color, scale: 1});
+    drawPinMarkerOnCanvas(ctx, {
+      pin: {
+        ...pin,
+        code: matchedPart?.code || pin.code,
+        figNo: pin.figNo || matchedPart?.figNo || '',
+      },
+      drawX,
+      drawY,
+      drawW,
+      drawH,
+      color,
+      scale: 1,
+    });
   }
 
   // Legend list of selected codes
@@ -114,6 +127,10 @@ export async function renderAnnotatedPlatePng(params: {
     ctx.fillText(`CÓDIGOS SELECCIONADOS (${selectedParts.length})`, pad + 18, ly + 24);
 
     ly += legendHeaderH;
+    ctx.font = '800 16px ui-monospace, Menlo, monospace';
+    const maxCodeW = selectedParts.reduce((max, p) => Math.max(max, ctx.measureText(p.code).width), 0);
+    const descX = Math.max(pad + 220, pad + 82 + Math.ceil(maxCodeW) + 20);
+
     for (let i = 0; i < selectedParts.length; i++) {
       const part = selectedParts[i];
       const ry = ly + i * rowH;
@@ -148,7 +165,7 @@ export async function renderAnnotatedPlatePng(params: {
       ctx.fillStyle = '#1F4334';
       ctx.font = '600 15px Barlow, system-ui, sans-serif';
       const desc = (part.descEs || part.descEn).slice(0, 68);
-      ctx.fillText(desc, pad + 220, ry + 19.5);
+      ctx.fillText(desc, descX, ry + 19.5);
 
       // Qty summary
       const qParts: string[] = [];

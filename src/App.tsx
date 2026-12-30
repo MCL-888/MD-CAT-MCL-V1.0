@@ -1,4 +1,5 @@
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {HdCardModal} from './components/HdCardModal';
 import {NavShell} from './components/NavShell';
 import {OfflineIndicator} from './components/OfflineIndicator';
 import {PinLockGate} from './components/PinLockGate';
@@ -10,9 +11,6 @@ const CatalogBrowser = lazy(() =>
 );
 const CompareView = lazy(() =>
   import('./components/CompareView').then((m) => ({default: m.CompareView})),
-);
-const HdCardModal = lazy(() =>
-  import('./components/HdCardModal').then((m) => ({default: m.HdCardModal})),
 );
 const PlateViewer = lazy(() =>
   import('./components/PlateViewer').then((m) => ({default: m.PlateViewer})),
@@ -668,15 +666,13 @@ export default function App() {
       />
 
       {cardPreview && (
-        <Suspense fallback={null}>
-          <HdCardModal
-            dataUrl={cardPreview.dataUrl}
-            filename={cardPreview.filename}
-            partCode={cardPreview.partCode}
-            onClose={() => setCardPreview(null)}
-            notify={notify}
-          />
-        </Suspense>
+        <HdCardModal
+          dataUrl={cardPreview.dataUrl}
+          filename={cardPreview.filename}
+          partCode={cardPreview.partCode}
+          onClose={() => setCardPreview(null)}
+          notify={notify}
+        />
       )}
 
       {pwaUpdateFn && (

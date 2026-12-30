@@ -4,6 +4,8 @@ import {
   clampNormalized,
   codesMatch,
   findNextUnpinnedCode,
+  formatDiagramPartBadge,
+  formatPinCalloutLabel,
   formatSelectionSummaryText,
   getPinColor,
   PIN_PALETTE,
@@ -54,6 +56,18 @@ test('clampNormalized keeps pin coordinates strictly inside the image bounds', (
   assert.equal(clampNormalized(1.5), 0.99);
   assert.equal(clampNormalized(0.34567), 0.3457);
   assert.equal(getPinColor(PIN_PALETTE.length), PIN_PALETTE[0]);
+});
+
+test('formatPinCalloutLabel and formatDiagramPartBadge always include part number', () => {
+  assert.equal(formatPinCalloutLabel({figNo: '18', code: '24121268'}), '#18 · 24121268');
+  assert.equal(formatPinCalloutLabel({figNo: '', code: '24121268'}), '24121268');
+  assert.equal(formatPinCalloutLabel({figNo: ' 4 ', code: ' AA102088 '}), '#4 · AA102088');
+  assert.equal(formatPinCalloutLabel({figNo: '7', code: ''}), '#7');
+
+  assert.equal(formatDiagramPartBadge({figNo: '18', code: '24121268'}), 'Globo No. 18 · N/P 24121268');
+  assert.equal(formatDiagramPartBadge({figNo: '', code: '24121268'}), 'N/P 24121268');
+  assert.equal(formatDiagramPartBadge({figNo: ' 12 ', code: ' 39128321 '}), 'Globo No. 12 · N/P 39128321');
+  assert.equal(formatDiagramPartBadge({figNo: '5', code: ''}), 'Globo No. 5');
 });
 
 test('formatSelectionSummaryText formats multi-part quote summary clearly', () => {

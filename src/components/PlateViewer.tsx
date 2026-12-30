@@ -10,10 +10,12 @@ import type {
 import {SEGMENT_META} from '../types/catalog';
 import {getCachedDiagramObjectUrl, getPlatePins, savePlatePins} from '../services/catalogStore';
 import {renderAnnotatedPlatePng} from '../services/exportAnnotatedPlate';
+import {exportImageDataUrlAsPdf} from '../services/exportPdf';
 import {
   clampNormalized,
   codesMatch,
   findNextUnpinnedCode,
+  formatPinCalloutLabel,
   formatSelectionSummaryText,
   getPinColor,
   removePlatePin,
@@ -23,6 +25,7 @@ import {
 import {isQtyActive, normalizePartCode, stripLeadingZeros} from '../services/searchLogic';
 import {copyTextToClipboard} from '../services/clipboard';
 import {CopyCodeButton} from './CopyCodeButton';
+import {HdCardModal} from './HdCardModal';
 
 interface PlateViewerProps {
   catalog: CatalogMeta | null;
@@ -72,6 +75,12 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
   const [markerShape, setMarkerShape] = useState<MarkerShape>('arrow');
   const [activePinTarget, setActivePinTarget] = useState<string>('');
   const [exportingPlate, setExportingPlate] = useState<boolean>(false);
+  const [annotatedPreview, setAnnotatedPreview] = useState<{
+    dataUrl: string;
+    filename: string;
+    title: string;
+    plateNo: string | number;
+  } | null>(null);
 
   // Zoom / Pan state
   const [scale, setScale] = useState<number>(1);
@@ -110,6 +119,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
     setTableFilter('');
     setPinMode(false);
     setActivePinTarget('');
+    setAnnotatedPreview(null);
     const initialNorm = normalizePartCode(highlightCode);
     setSelectedCodes(initialNorm ? [initialNorm] : []);
 
@@ -355,7 +365,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
     }
   };
 
-  const handleExportAnnotatedPlate = async () => {
+  const handleExportAnnotatedPlate = async (format: 'png' | 'pdf' = 'png') => {
     if (!imgUrl || exportingPlate || selectedParts.length === 0) return;
     setExportingPlate(true);
     try {
@@ -367,13 +377,12 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
         pins,
         colorByCode,
       });
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      onNotify?.(`Lámina descargada: ${filename}`);
+      const title = `${catalog.name} · Lámina ${plate.plateNo} — ${plate.titleEs}`;
+      if (format === 'pdf') {
+        await exportImageDataUrlAsPdf(dataUrl, filename, title, onNotify);
+      } else {
+        setAnnotatedPreview({dataUrl, filename, title, plateNo: plate.plateNo});
+      }
     } catch (err: any) {
       onNotify?.(`Error al exportar lámina: ${err?.message || 'Canvas'}`);
     } finally {
@@ -663,11 +672,16 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
 
               {/* Persistent callout markers anchored to exact image coordinates */}
               {visiblePins.map((pin) => {
+                const matchedPart = selectedParts.find((p) => codesMatch(p.code, pin.code));
                 const color = colorByCode.get(pin.code) || pin.color || '#DC2626';
-                const label = pin.figNo ? `#${pin.figNo}` : pin.code;
+                const label = formatPinCalloutLabel({
+                  code: matchedPart?.code || pin.code,
+                  figNo: pin.figNo || matchedPart?.figNo || '',
+                });
                 const invScale = 1 / Math.pow(scale, 0.55);
-                const pointRight = pin.x < 0.2;
-                const pointDown = pin.y < 0.18;
+                const pointRight = pin.x < 0.28;
+                const pointDown = pin.y < 0.2;
+                const flipCircleLeft = pin.x > 0.72;
 
                 return (
                   <div
@@ -680,7 +694,10 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
                     }}
                   >
                     {pin.shape === 'circle' ? (
-                      <div className="pin-circle-wrap" title={`${label} · ${pin.code}`}>
+                      <div
+                        className={`pin-circle-wrap${flipCircleLeft ? ' from-right' : ''}`}
+                        title={label}
+                      >
                         <span
                           className="pin-ring"
                           style={{borderColor: color, background: `${color}22`}}
@@ -843,9 +860,17 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
                   type="button"
                   className="btn btn-green btn-sm"
                   disabled={!imgUrl || exportingPlate}
-                  onClick={() => void handleExportAnnotatedPlate()}
+                  onClick={() => void handleExportAnnotatedPlate('png')}
                 >
                   {exportingPlate ? 'Exportando…' : 'Lámina marcada PNG'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sec btn-sm"
+                  disabled={!imgUrl || exportingPlate}
+                  onClick={() => void handleExportAnnotatedPlate('pdf')}
+                >
+                  Lámina PDF
                 </button>
                 <button
                   type="button"
@@ -1064,6 +1089,25 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
           </table>
         </div>
       </section>
+
+      {annotatedPreview && (
+        <HdCardModal
+          dataUrl={annotatedPreview.dataUrl}
+          filename={annotatedPreview.filename}
+          partCode={`Lámina ${annotatedPreview.plateNo}`}
+          heading={`Lámina marcada · Lámina ${annotatedPreview.plateNo}`}
+          subtitle="Comparte mediante el menú de Android o descarga la imagen PNG o PDF"
+          shareLabel="Compartir"
+          shareTitle={annotatedPreview.title}
+          downloadLabel="Descargar PNG"
+          pdfTitle={annotatedPreview.title}
+          imageAlt={`Vista previa de ${annotatedPreview.title}`}
+          shareFallbackMsg={`Lámina descargada: ${annotatedPreview.filename}`}
+          shareErrorMsg="No se pudo compartir la lámina en este dispositivo."
+          onClose={() => setAnnotatedPreview(null)}
+          notify={(msg) => onNotify?.(msg)}
+        />
+      )}
     </div>
   );
 };

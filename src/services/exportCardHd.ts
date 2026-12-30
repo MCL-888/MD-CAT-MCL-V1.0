@@ -12,7 +12,7 @@ import type {
 } from '../types/catalog';
 import {SEGMENT_META, TONE_HEX} from '../types/catalog';
 import {isQtyActive} from './searchLogic';
-import {codesMatch} from './pinHelpers';
+import {codesMatch, formatDiagramPartBadge} from './pinHelpers';
 import {drawPinMarkerOnCanvas} from './drawPinCanvas';
 
 export interface TechnicalCardPayload {
@@ -278,13 +278,17 @@ export async function renderTechnicalCardPng(
       const matchingPin = pins.find((p) => codesMatch(p.code, entry.code));
       if (matchingPin) {
         drawPinMarkerOnCanvas(ctx, {
-          pin: matchingPin,
+          pin: {
+            ...matchingPin,
+            code: entry.code || matchingPin.code,
+            figNo: matchingPin.figNo || entry.figNo || '',
+          },
           drawX: imgX,
           drawY: imgY,
           drawW: dwImg,
           drawH: dhImg,
           color: matchingPin.color || (isLpgOnly ? TONE_HEX.red : '#15803D'),
-          scale: 0.78,
+          scale: 0.9,
         });
       }
     }
@@ -295,18 +299,22 @@ export async function renderTechnicalCardPng(
     ctx.fillText('Diagrama no disponible sin conexión', IX + IW / 2, y + diagFrameH / 2);
   }
 
-  // Balloon reference pill on diagram corner
-  if (entry.figNo) {
-    const figBadge = `Globo No. ${entry.figNo}`;
-    ctx.font = `800 13px ${FONT_BODY}`;
-    const fw = ctx.measureText(figBadge).width + 24;
-    roundRect(ctx, IX + 14, y + 14, fw, 30, 15);
+  // Always show balloon reference + part number pill directly on the diagram corner
+  const diagramBadge = formatDiagramPartBadge(entry);
+  if (diagramBadge) {
+    ctx.font = `800 13px ${FONT_MONO}`;
+    const maxBadgeW = IW - 28;
+    const fw = Math.min(maxBadgeW, ctx.measureText(diagramBadge).width + 26);
+    roundRect(ctx, IX + 14, y + 14, fw, 32, 16);
     ctx.fillStyle = isLpgOnly ? TONE_HEX.red : '#0A2E20';
     ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
     ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(figBadge, IX + 14 + fw / 2, y + 29.5);
+    ctx.fillText(diagramBadge, IX + 14 + fw / 2, y + 30.5, fw - 16);
     ctx.textBaseline = 'alphabetic';
   }
   y += diagFrameH + 16;
@@ -461,12 +469,12 @@ export async function renderTechnicalCardPng(
 
     let ry = y + 48;
     for (const r of reps) {
-      ctx.fillStyle = '#10223B';
+      ctx.fillStyle = '#0F261C';
       ctx.font = `700 12.5px ${FONT_MONO}`;
       const pair = `${r.item.oldCode || '—'}  →  ${r.item.newCode || 'ELIMINADA'}`;
       ctx.fillText(`${r.dir}:  ${pair}`, IX + 18, ry);
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#5A6E89';
+      ctx.fillStyle = '#4B6B5B';
       ctx.font = `600 11.5px ${FONT_BODY}`;
       ctx.fillText([r.item.date, r.item.remarks].filter(Boolean).join(' · '), IX + IW - 14, ry);
       ctx.textAlign = 'left';
@@ -498,7 +506,7 @@ export async function renderTechnicalCardPng(
       ctx.fillStyle = '#78350F';
       ctx.font = `800 13px ${FONT_MONO}`;
       ctx.fillText(k.kitCode, IX + 18, ky);
-      ctx.fillStyle = '#10223B';
+      ctx.fillStyle = '#0F261C';
       ctx.font = `600 12.5px ${FONT_BODY}`;
       ctx.fillText(`${k.kitDescription} (${k.items.length} pzas.)`, IX + 128, ky);
       ky += 28;
@@ -571,9 +579,12 @@ export async function shareCardImage(
   filename: string,
   title: string,
   notify: (msg: string) => void,
+  options?: {errorMsg?: string; fallbackMsg?: string},
 ): Promise<void> {
   const blob = dataUrlToBlob(dataUrl);
   const file = new File([blob], filename, {type: 'image/png'});
+  const errorMsg = options?.errorMsg || 'No se pudo compartir la ficha en este dispositivo.';
+  const fallbackMsg = options?.fallbackMsg || 'Ficha HD descargada — lista para enviar por WhatsApp';
 
   if (Capacitor.isNativePlatform()) {
     try {
@@ -588,7 +599,7 @@ export async function shareCardImage(
       return;
     } catch (e: any) {
       if (e?.name === 'AbortError' || /cancel/i.test(String(e?.message || ''))) return;
-      notify('No se pudo compartir la ficha en este dispositivo.');
+      notify(errorMsg);
       return;
     }
   }
@@ -604,5 +615,5 @@ export async function shareCardImage(
   }
 
   await downloadDataUrlPng(dataUrl, filename);
-  notify('Ficha HD descargada — lista para enviar por WhatsApp');
+  notify(fallbackMsg);
 }

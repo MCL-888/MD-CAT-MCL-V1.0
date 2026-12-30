@@ -1,10 +1,20 @@
-import React from 'react';
+import React, {useState} from 'react';
 import {downloadDataUrlPng, shareCardImage} from '../services/exportCardHd';
+import {exportImageDataUrlAsPdf} from '../services/exportPdf';
 
 interface HdCardModalProps {
   dataUrl: string;
   filename: string;
   partCode: string;
+  heading?: string;
+  subtitle?: string;
+  shareLabel?: string;
+  shareTitle?: string;
+  downloadLabel?: string;
+  pdfTitle?: string;
+  imageAlt?: string;
+  shareFallbackMsg?: string;
+  shareErrorMsg?: string;
   onClose: () => void;
   notify: (msg: string) => void;
 }
@@ -13,23 +23,59 @@ export const HdCardModal: React.FC<HdCardModalProps> = ({
   dataUrl,
   filename,
   partCode,
+  heading,
+  subtitle,
+  shareLabel,
+  shareTitle,
+  downloadLabel,
+  pdfTitle,
+  imageAlt,
+  shareFallbackMsg,
+  shareErrorMsg,
   onClose,
   notify,
 }) => {
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const resolvedHeading = heading || `Ficha Técnica HD · ${partCode}`;
+  const resolvedSubtitle =
+    subtitle || 'Imagen PNG HD (2000 px) y PDF · Incluye número de parte en el diagrama';
+  const resolvedShareLabel = shareLabel || 'Compartir por WhatsApp';
+  const resolvedShareTitle = shareTitle || `Ficha Refacción ${partCode}`;
+  const resolvedDownloadLabel = downloadLabel || 'Descargar PNG HD';
+  const resolvedPdfTitle = pdfTitle || `Ficha Técnica MD · ${partCode}`;
+  const resolvedAlt = imageAlt || `Ficha técnica HD de la refacción ${partCode}`;
+
+  const handleDownloadPdf = async () => {
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      await exportImageDataUrlAsPdf(
+        dataUrl,
+        filename,
+        resolvedPdfTitle,
+        notify,
+      );
+    } catch (err: any) {
+      notify(`No se pudo generar el PDF: ${err?.message || 'error'}`);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   return (
     <div
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label={`Vista previa de ficha técnica ${partCode}`}
+      aria-label={`Vista previa de ${resolvedHeading}`}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div className="modal-card">
         <div className="sec-head">
           <div>
-            <h2 className="sec-title">Ficha Técnica HD · {partCode}</h2>
+            <h2 className="sec-title">{resolvedHeading}</h2>
             <div style={{fontSize: '12px', color: 'var(--muted)'}}>
-              Imagen PNG de 2000 px de ancho · Lista para WhatsApp
+              {resolvedSubtitle}
             </div>
           </div>
           <button type="button" className="btn btn-sec btn-sm" onClick={onClose} aria-label="Cerrar vista previa">
@@ -53,7 +99,7 @@ export const HdCardModal: React.FC<HdCardModalProps> = ({
         >
           <img
             src={dataUrl}
-            alt={`Ficha técnica HD de la refacción ${partCode}`}
+            alt={resolvedAlt}
             style={{
               maxWidth: '100%',
               maxHeight: '65vh',
@@ -66,13 +112,18 @@ export const HdCardModal: React.FC<HdCardModalProps> = ({
           />
         </div>
 
-        <div className="grid-2">
+        <div className="hd-modal-actions">
           <button
             type="button"
             className="btn btn-green"
-            onClick={() => void shareCardImage(dataUrl, filename, `Ficha Refacción ${partCode}`, notify)}
+            onClick={() =>
+              void shareCardImage(dataUrl, filename, resolvedShareTitle, notify, {
+                errorMsg: shareErrorMsg,
+                fallbackMsg: shareFallbackMsg,
+              })
+            }
           >
-            Compartir por WhatsApp
+            {resolvedShareLabel}
           </button>
           <button
             type="button"
@@ -82,7 +133,15 @@ export const HdCardModal: React.FC<HdCardModalProps> = ({
               notify(`${filename} descargado`);
             }}
           >
-            Descargar PNG HD
+            {resolvedDownloadLabel}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sec"
+            disabled={exportingPdf}
+            onClick={() => void handleDownloadPdf()}
+          >
+            {exportingPdf ? 'Generando PDF…' : 'Descargar PDF'}
           </button>
         </div>
       </div>

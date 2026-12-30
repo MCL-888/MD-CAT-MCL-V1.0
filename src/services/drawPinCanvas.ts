@@ -1,4 +1,5 @@
 import type {PlatePin} from '../types/catalog';
+import {formatPinCalloutLabel} from './pinHelpers';
 
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
@@ -34,6 +35,7 @@ export interface DrawPinOptions {
 /**
  * Draws a crisp arrow or circle callout marker onto a Canvas 2D context
  * using normalized (0..1) image coordinates relative to the drawn diagram rect.
+ * Always includes both balloon number (#figNo) and part number (code) when available.
  */
 export function drawPinMarkerOnCanvas(
   ctx: CanvasRenderingContext2D,
@@ -42,12 +44,12 @@ export function drawPinMarkerOnCanvas(
   const {pin, drawX, drawY, drawW, drawH, color, scale = 1} = opts;
   const px = drawX + pin.x * drawW;
   const py = drawY + pin.y * drawH;
-  const label = pin.figNo ? `#${pin.figNo}` : pin.code;
+  const label = formatPinCalloutLabel(pin);
 
-  const fontSize = Math.round(16 * scale);
-  const badgeH = Math.round(24 * scale);
-  const badgePad = Math.round(14 * scale);
-  const badgeMinW = Math.round(36 * scale);
+  const fontSize = Math.round(14 * scale);
+  const badgeH = Math.round(25 * scale);
+  const badgePad = Math.round(16 * scale);
+  const badgeMinW = Math.round(42 * scale);
   const badgeRadius = Math.round(6 * scale);
 
   if (pin.shape === 'circle') {
@@ -67,8 +69,13 @@ export function drawPinMarkerOnCanvas(
     ctx.font = `800 ${fontSize}px ui-monospace, Menlo, monospace`;
     const tw = ctx.measureText(label).width;
     const bw = Math.max(badgeMinW, tw + badgePad);
-    const bx = Math.min(drawX + drawW - bw - 4, Math.max(drawX + 4, px + 14 * scale));
-    const by = Math.max(drawY + 4, py - 38 * scale);
+    const preferRight = px + 14 * scale + bw <= drawX + drawW - 6;
+    const rawBx = preferRight ? px + 14 * scale : px - 14 * scale - bw;
+    const bx = Math.min(drawX + drawW - bw - 4, Math.max(drawX + 4, rawBx));
+    const rawBy = py - r - badgeH - 4 * scale;
+    const by = rawBy >= drawY + 4
+      ? rawBy
+      : Math.min(drawY + drawH - badgeH - 4, py + r + 4 * scale);
     drawRoundedRect(ctx, bx, by, bw, badgeH, badgeRadius);
     ctx.fillStyle = color;
     ctx.fill();
@@ -84,8 +91,8 @@ export function drawPinMarkerOnCanvas(
   }
 
   // Arrow pointing directly to (px, py), flipping away from tight edges
-  const tailDx = pin.x < 0.2 ? 48 * scale : -48 * scale;
-  const tailDy = pin.y < 0.18 ? 44 * scale : -44 * scale;
+  const tailDx = pin.x < 0.28 ? 48 * scale : -48 * scale;
+  const tailDy = pin.y < 0.2 ? 44 * scale : -44 * scale;
   const tx = px + tailDx;
   const ty = py + tailDy;
 
@@ -128,8 +135,10 @@ export function drawPinMarkerOnCanvas(
   ctx.font = `800 ${fontSize}px ui-monospace, Menlo, monospace`;
   const tw = ctx.measureText(label).width;
   const bw = Math.max(badgeMinW, tw + badgePad);
-  const bh = Math.round(25 * scale);
-  const bx = Math.min(drawX + drawW - bw - 4, Math.max(drawX + 4, tx - bw / 2));
+  const bh = Math.round(26 * scale);
+  // Extend badge away from arrowhead so the full part number never obscures the part
+  const rawBx = tailDx > 0 ? tx - 6 * scale : tx + 6 * scale - bw;
+  const bx = Math.min(drawX + drawW - bw - 4, Math.max(drawX + 4, rawBx));
   const by = Math.min(drawY + drawH - bh - 4, Math.max(drawY + 4, ty - bh / 2));
   drawRoundedRect(ctx, bx, by, bw, bh, badgeRadius);
   ctx.fillStyle = color;

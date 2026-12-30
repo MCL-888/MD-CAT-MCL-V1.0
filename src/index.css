@@ -1301,6 +1301,10 @@ html[data-theme="dark"] .cmp-plate-no { color: #6EE7B7; }
   pointer-events: auto;
   white-space: nowrap;
 }
+.pin-circle-wrap.from-right .pin-tag {
+  left: auto;
+  right: 12px;
+}
 .pin-tag-arrow {
   left: auto;
   top: auto;
@@ -1930,6 +1934,17 @@ html[data-theme="dark"] .heat-4 { background: #10B981; color: #052E16; }
   text-decoration: underline;
 }
 html[data-theme="dark"] .breakdown-link-btn { color: #6EE7B7; }
+
+.hd-modal-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 639px) {
+  .hd-modal-actions {
+    grid-template-columns: 1fr;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
