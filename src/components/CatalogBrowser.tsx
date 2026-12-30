@@ -136,7 +136,7 @@ const CatalogCoverCard: React.FC<{
               </div>
               <div className="cover-fallback-title head-font">{catalog.name}</div>
               <div className="cover-fallback-sub">
-                {catalog.plateCount} láminas · {catalog.partCount.toLocaleString('es-MX')} piezas
+                {catalog.plateCount} {catalog.plateCount === 1 ? 'lámina' : 'láminas'} · {catalog.partCount.toLocaleString('es-MX')} piezas
               </div>
             </div>
           )}
@@ -151,7 +151,7 @@ const CatalogCoverCard: React.FC<{
           </div>
           <div className="cover-title head-font">{catalog.name}</div>
           <div className="cover-stats tabular-nums">
-            <span>{catalog.plateCount} láminas</span>
+            <span>{catalog.plateCount} {catalog.plateCount === 1 ? 'lámina' : 'láminas'}</span>
             <span aria-hidden="true">·</span>
             <span>{catalog.partCount.toLocaleString('es-MX')} piezas</span>
           </div>

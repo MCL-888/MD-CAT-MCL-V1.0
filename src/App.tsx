@@ -279,6 +279,7 @@ export default function App() {
           void checkForRemoteIndexUpdate(settings.catalogBaseUrl, stored).then((updated) => {
             if (!cancelled && updated) {
               setIndex(updated);
+              void refreshCacheStats(settings.lruMaxMb);
               notify(
                 `Catálogos actualizados automáticamente (${updated.catalogs.length} catálogos · ${updated.parts.length.toLocaleString('es-MX')} piezas)`,
               );

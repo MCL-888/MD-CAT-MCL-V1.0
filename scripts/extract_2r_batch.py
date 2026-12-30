@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
@@ -474,31 +475,71 @@ def render_clip_webp(
     return img.width, img.height, img_hash
 
 
+def is_plain_solid_blue_cover(img: Image.Image) -> bool:
+    """Detects Bajaj dompdf text-only solid blue rectangle covers (no real bike photo)."""
+    small = img.convert("RGB").resize((80, 56), Image.Resampling.BILINEAR)
+    pixels = list(small.getdata())
+    total = len(pixels)
+    blue_px = 0
+    white_px = 0
+    for r, g, b in pixels:
+        if r < 45 and 40 <= g <= 125 and b > 135:
+            blue_px += 1
+        elif r > 230 and g > 230 and b > 230:
+            white_px += 1
+    blue_ratio = blue_px / total
+    other_ratio = (total - blue_px - white_px) / total
+    # Solid blue box + white border + tiny white text -> high blue, almost no photographic detail
+    return blue_ratio > 0.35 and other_ratio < 0.08
+
+
 def render_cover_webp(doc: pymupdf.Document, out_path: Path) -> str | None:
     if len(doc) == 0:
         return None
     p0 = doc[0]
     w, h = p0.rect.width, p0.rect.height
-    # If page 1 is a 2-page spread cover (front cover is on right half), detect where content is
     txt0 = p0.get_text("text").upper()
-    if w > h * 1.25 and ("SPARE PARTS CATALOGUE" in txt0 or "BAJAJ" in txt0) and len(p0.get_images()) <= 6:
-        # Check if right half has the main title ("Spare Parts Catalogue" x > 0.5)
+
+    # Case 1: Page 1 is already a parts spread (left diagram + right MD SUITE table, e.g. N160 nuevos colores)
+    right_spans0 = get_region_spans(p0, pymupdf.Rect(w * 0.5, 0, w, h))
+    _, _, _, _, r_hdrs0 = parse_overlay_header(right_spans0, pymupdf.Rect(w * 0.5, 0, w, h))
+    if r_hdrs0:
+        clip = pymupdf.Rect(w * 0.02, h * 0.05, w * 0.49, h * 0.95)
+    # Case 2: Page 1 is a 2-page spread cover (back cover on left, front cover on right)
+    elif w > h * 1.25 and ("SPARE PARTS CATALOGUE" in txt0 or "BAJAJ" in txt0):
         words = p0.get_text("words")
         right_title = any(
-            wd[0] > w * 0.5 and wd[4].lower() in ("catalogue", "parts", "spare")
+            wd[0] > w * 0.48 and wd[4].lower() in ("catalogue", "catalog", "parts", "spare")
             for wd in words
         )
         clip = pymupdf.Rect(w * 0.5, 0, w, h) if right_title else p0.rect
     else:
         clip = p0.rect
 
-    pix = p0.get_pixmap(clip=clip, dpi=110, colorspace=pymupdf.csRGB, alpha=False)
+    pix = p0.get_pixmap(clip=clip, dpi=115, colorspace=pymupdf.csRGB, alpha=False)
     img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+
+    # Skip plain solid-blue text-only dompdf covers so UI renders crisp 2R fallback card
+    if is_plain_solid_blue_cover(img):
+        out_path.unlink(missing_ok=True)
+        return None
+
+    # Trim outer pure-white margins gently on cropped diagram covers
+    if r_hdrs0:
+        gray = img.convert("L")
+        bbox = gray.point(lambda p: 0 if p > 248 else 255).getbbox()
+        if bbox:
+            l, t, r, b = bbox
+            pad = 10
+            img = img.crop(
+                (max(0, l - pad), max(0, t - pad), min(img.width, r + pad), min(img.height, b + pad))
+            )
+
     if img.width > 640:
         ratio = 640.0 / img.width
         img = img.resize((640, max(1, int(img.height * ratio))), Image.Resampling.LANCZOS)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    img.save(out_path, format="WEBP", quality=76, method=4)
+    img.save(out_path, format="WEBP", quality=78, method=4)
     return f"covers/{out_path.name}"
 
 
@@ -600,8 +641,11 @@ def extract_single_pdf(pdf_path_str: str, out_dir_str: str) -> dict[str, Any]:
 
         is_dual_plate_spread = bool(l_hdrs) and bool(r_hdrs)
         is_left_only_plate = bool(l_hdrs) and not bool(r_hdrs)
+        # In stacked 2-up booklets (e.g. Avenger 220 2016 p09), a single right-half page has its table
+        # header in the lower half of the page (r_hy > 35% of page height) with diagram directly above it!
+        is_right_only_stacked = bool(r_hdrs) and not bool(l_hdrs) and r_hy > (h * 0.35)
 
-        if is_dual_plate_spread or is_left_only_plate:
+        if is_dual_plate_spread or is_left_only_plate or is_right_only_stacked:
             # Each half with a header has diagram on top (y: 0.08..0.50) and table below header_y
             half_jobs = []
             if l_hdrs:
@@ -810,6 +854,116 @@ def write_manifest(out_dir: Path) -> None:
     )
 
 
+def repair_known_corrupted_pypdf_assets(out_dir: Path, index_2r: dict[str, Any]) -> None:
+    """
+    Repairs known source-PDF image stream corruptions (pypdf stride/echo glitch in
+    Avenger 150 2018 and Avenger 220 Cruise & Street 2021, plus corrupted cover JPEG in
+    Avenger 220 2016) by substituting verified 1:1 clean Bajaj diagrams from sibling 2023 catalogs.
+    """
+    cats_by_id = {c["id"]: c for c in index_2r.get("catalogs", [])}
+    plates_by_cat_no = {
+        (p["catalogId"], str(p["plateNo"])): p for p in index_2r.get("plates", [])
+    }
+
+    # Verified 1:1 clean diagram mappings (target_cat, donor_cat, {target_plate_no: donor_plate_no})
+    plate_repairs: list[tuple[str, str, dict[str, str]]] = [
+        (
+            "2r_avenger_150_street_bs_iv_2018_10_25",
+            "2r_avenger_150_street_bsiv_2023_08",
+            {
+                str(n): str(n)
+                for n in (1, 2, 4, 5, 6, 7, 9, 11, 12, 13, 16, 18, 20, 21, 23, 24, 25, 35, 38)
+            },
+        ),
+        (
+            "2r_avenger_220_cruise_street_bs_iv_2021_09_01",
+            "2r_avenger_220_cruise_bsiv_2023_09",
+            {
+                "1": "1",
+                "2": "2",
+                "3": "3",
+                "5": "5",
+                "6": "6",
+                "7": "7",
+                "8": "8",
+                "10": "10",
+                "12": "12",
+                "13": "13",
+                "14": "14",
+                "17": "17",
+                "21": "21",
+                "22": "22",
+                "24": "24",
+                "25": "25",
+                "36": "35",
+                "39": "38",
+                "41": "40",
+            },
+        ),
+    ]
+
+    repaired_plates = 0
+    for target_cid, donor_cid, mapping in plate_repairs:
+        for t_no, d_no in mapping.items():
+            t_pl = plates_by_cat_no.get((target_cid, t_no))
+            d_pl = plates_by_cat_no.get((donor_cid, d_no))
+            if not t_pl or not d_pl:
+                continue
+            d_file = out_dir / d_pl["imagePath"]
+            t_file = out_dir / t_pl["imagePath"]
+            if not d_file.exists():
+                continue
+            shutil.copy2(d_file, t_file)
+            t_pl["width"] = d_pl["width"]
+            t_pl["height"] = d_pl["height"]
+            repaired_plates += 1
+
+    # Repair the 3 corrupted Avenger cover JPEGs:
+    # - Avenger 150 2018 -> clean motorcycle illustration from its own Plate 51 (Painted Parts)
+    # - Avenger 220 C&S 2021 -> clean motorcycle illustration from its own Plate 54 (Cruise)
+    # - Avenger 220 2016 -> remove corrupted cover so clean 2R fallback card renders
+    cover_from_plate = [
+        ("2r_avenger_150_street_bs_iv_2018_10_25", "51"),
+        ("2r_avenger_220_cruise_street_bs_iv_2021_09_01", "54"),
+    ]
+    for cid, pno in cover_from_plate:
+        cat = cats_by_id.get(cid)
+        pl = plates_by_cat_no.get((cid, pno))
+        if not cat or not pl:
+            continue
+        src_img_path = out_dir / pl["imagePath"]
+        if not src_img_path.exists():
+            continue
+        im = Image.open(src_img_path).convert("RGB")
+        # Crop top motorcycle area cleanly (top ~55% has the main bike photo without lower decal boxes)
+        cw, ch = im.size
+        bike_crop = im.crop((int(cw * 0.04), int(ch * 0.08), int(cw * 0.96), int(ch * 0.62)))
+        gray = bike_crop.convert("L")
+        bbox = gray.point(lambda p: 0 if p > 246 else 255).getbbox()
+        if bbox:
+            l, t, r, b = bbox
+            pad = 14
+            bike_crop = bike_crop.crop(
+                (max(0, l - pad), max(0, t - pad), min(bike_crop.width, r + pad), min(bike_crop.height, b + pad))
+            )
+        if bike_crop.width > 640:
+            ratio = 640.0 / bike_crop.width
+            bike_crop = bike_crop.resize((640, max(1, int(bike_crop.height * ratio))), Image.Resampling.LANCZOS)
+        cov_path = out_dir / "covers" / f"{cid}.webp"
+        cov_path.parent.mkdir(parents=True, exist_ok=True)
+        bike_crop.save(cov_path, format="WEBP", quality=80, method=4)
+        cat["coverPath"] = f"covers/{cid}.webp"
+
+    cat_2016 = cats_by_id.get("2r_avenger_220_2016_11_16")
+    if cat_2016:
+        old_cov = out_dir / "covers" / "2r_avenger_220_2016_11_16.webp"
+        old_cov.unlink(missing_ok=True)
+        cat_2016.pop("coverPath", None)
+
+    if repaired_plates > 0:
+        print(f"[REPAIR] Restored {repaired_plates} pypdf-corrupted Avenger diagrams from clean 2023 sibling catalogs + repaired 3 Avenger covers.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Batch extractor for 2R MD SUITE MCL PDFs")
     parser.add_argument("source", help="PDF file or directory containing 2R PDFs")
@@ -879,6 +1033,8 @@ def main() -> None:
         "replacements": replacements,
         "kits": kits,
     }
+
+    repair_known_corrupted_pypdf_assets(out_dir, index_2r)
 
     index_path.write_text(
         json.dumps(index_2r, ensure_ascii=False, separators=(",", ":")),

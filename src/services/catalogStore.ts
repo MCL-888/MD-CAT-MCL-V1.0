@@ -227,6 +227,59 @@ export async function fetchAndStoreIndexFromUrl(baseUrlOrJsonUrl: string): Promi
   return validated;
 }
 
+async function deleteCachedKeys(keysToDelete: string[]): Promise<void> {
+  if (!keysToDelete.length) return;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_DIAGRAMS, 'readwrite');
+      const store = tx.objectStore(STORE_DIAGRAMS);
+      for (const key of keysToDelete) {
+        store.delete(key);
+        removeCachedBytes(key);
+        lastTouchMemory.delete(key);
+        const memUrl = objectUrlMemory.get(key);
+        if (memUrl) {
+          try {
+            URL.revokeObjectURL(memUrl);
+          } catch {
+            // ignore
+          }
+          objectUrlMemory.delete(key);
+        }
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Non-critical cache cleanup
+  }
+}
+
+async function evictChangedCachedAssets(
+  baseUrl: string,
+  prev: MasterCatalogIndex,
+  next: MasterCatalogIndex,
+): Promise<void> {
+  const keys = new Set<string>();
+  const prevPlates = new Map(prev.plates.map((p) => [p.id, p]));
+  for (const np of next.plates) {
+    const op = prevPlates.get(np.id);
+    if (!op || op.width !== np.width || op.height !== np.height || op.imagePath !== np.imagePath) {
+      if (op?.imagePath) keys.add(resolveCatalogAssetUrl(baseUrl, op.imagePath));
+      if (np.imagePath) keys.add(resolveCatalogAssetUrl(baseUrl, np.imagePath));
+    }
+  }
+  // Always refresh catalog cover thumbs on manifest update (tiny files) so fixed covers appear immediately
+  for (const c of prev.catalogs) {
+    if (c.coverPath) keys.add(resolveCatalogAssetUrl(baseUrl, c.coverPath));
+  }
+  for (const c of next.catalogs) {
+    if (c.coverPath) keys.add(resolveCatalogAssetUrl(baseUrl, c.coverPath));
+  }
+  await deleteCachedKeys(Array.from(keys).filter(Boolean));
+}
+
 /**
  * Checks in the background using the tiny catalog_manifest.json (~500 bytes)
  * whether newer catalogs or shards exist on the server before downloading any big JSON.
@@ -250,7 +303,9 @@ export async function checkForRemoteIndexUpdate(
         remotePlates !== current.plates.length ||
         remoteParts !== current.parts.length;
       if (!isDifferent) return null;
-      return await fetchAndStoreIndexFromUrl(baseUrlOrJsonUrl);
+      const updated = await fetchAndStoreIndexFromUrl(baseUrlOrJsonUrl);
+      await evictChangedCachedAssets(baseUrlOrJsonUrl, current, updated);
+      return updated;
     }
 
     const indexUrl = resolveIndexUrl(baseUrlOrJsonUrl);
@@ -262,6 +317,7 @@ export async function checkForRemoteIndexUpdate(
       validated.parts.length !== current.parts.length;
     if (!isDifferent) return null;
     await saveMasterIndex(validated);
+    await evictChangedCachedAssets(baseUrlOrJsonUrl, current, validated);
     return validated;
   } catch {
     return null;
