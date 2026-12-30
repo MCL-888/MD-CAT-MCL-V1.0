@@ -49,7 +49,7 @@ jobs:
             "android": {
               "allowMixedContent": false,
               "webContentsDebuggingEnabled": false,
-              "backgroundColor": "#0A2E20"
+              "backgroundColor": "#091E3A"
             }
           }
           EOF
@@ -90,14 +90,14 @@ jobs:
             fs.writeFileSync(p, xml);
           '
 
-          # Configure green forest theme colors on Android system bars
+          # Configure unified blue identity colors on Android system bars
           mkdir -p android/app/src/main/res/values
           cat << 'EOF' > android/app/src/main/res/values/colors.xml
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <color name="colorPrimary">#0A2E20</color>
-              <color name="colorPrimaryDark">#061812</color>
-              <color name="colorAccent">#15803D</color>
+              <color name="colorPrimary">#091E3A</color>
+              <color name="colorPrimaryDark">#060E1C</color>
+              <color name="colorAccent">#0B5ED7</color>
           </resources>
           EOF
 

@@ -125,16 +125,12 @@ export function saveAppSettings(settings: AppSettings): void {
   }
 }
 
-export function applyTheme(theme: 'light' | 'dark', accent: 'green' | 'blue' = 'green'): void {
+export function applyTheme(theme: 'light' | 'dark'): void {
   document.documentElement.setAttribute('data-theme', theme);
-  document.documentElement.setAttribute('data-accent', accent);
+  document.documentElement.removeAttribute('data-accent');
   const meta = document.getElementById('metaThemeColor');
   if (meta) {
-    if (accent === 'blue') {
-      meta.setAttribute('content', theme === 'dark' ? '#060E1C' : '#091E3A');
-    } else {
-      meta.setAttribute('content', theme === 'dark' ? '#061812' : '#0A2E20');
-    }
+    meta.setAttribute('content', theme === 'dark' ? '#060E1C' : '#091E3A');
   }
 }
 

@@ -622,7 +622,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
             </button>
             <button
               type="button"
-              className={`btn ${catalog.segment === '2R' ? 'btn-pri' : 'btn-green'} btn-sm`}
+              className="btn btn-pri btn-sm"
               disabled={!selectedEntry}
               onClick={() => selectedEntry && onExportCard(selectedEntry, imgUrl, pins)}
             >
@@ -915,7 +915,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
               <>
                 <button
                   type="button"
-                  className={`btn ${catalog.segment === '2R' ? 'btn-pri' : 'btn-green'} btn-sm`}
+                  className="btn btn-pri btn-sm"
                   disabled={!imgUrl || exportingPlate}
                   onClick={() => void handleExportAnnotatedPlate('png')}
                 >
@@ -960,7 +960,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
         {selectedParts.length > 0 && (
           <div className="sel-chips-row">
             {selectedParts.map((part) => {
-              const color = colorByCode.get(part.code) || '#15803D';
+              const color = colorByCode.get(part.code) || '#0B5ED7';
               const isPinned = pins.some((pin) => codesMatch(pin.code, part.code));
               const isTarget = pinMode && codesMatch(activePinTarget, part.code);
               return (
@@ -1003,7 +1003,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
       {/* Pieza activa seleccionada para exportación rápida */}
       {selectedEntry && (
         <div
-          className={`card ${selectedEntry.lpgOnly ? 'red' : segMeta.cardClass}`}
+          className={`card ${selectedEntry.lpgOnly ? 'red' : 'blue'}`}
           style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', padding: '10px 14px', marginBottom: '12px'}}
         >
           <div style={{minWidth: 0, flex: '1 1 240px'}}>
@@ -1029,7 +1029,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
 
           <button
             type="button"
-            className={`btn ${catalog.segment === '2R' ? 'btn-pri' : 'btn-green'} btn-sm`}
+            className="btn btn-pri btn-sm"
             onClick={() => onExportCard(selectedEntry, imgUrl, pins)}
           >
             Generar Ficha HD

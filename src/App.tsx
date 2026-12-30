@@ -50,7 +50,6 @@ import {
   validateMasterIndex,
 } from './services/searchLogic';
 import type {
-  AccentTheme,
   ActiveTab,
   AppSettings,
   CatalogMeta,
@@ -230,6 +229,7 @@ export default function App() {
   }, [toast]);
 
   useEffect(() => {
+    applyTheme(settings.theme);
     saveAppSettings(settings);
   }, [settings]);
 
@@ -317,31 +317,6 @@ export default function App() {
     () => (maps && activePlate ? maps.catalogMap.get(activePlate.catalogId) || null : null),
     [maps, activePlate],
   );
-
-  // Dynamic dual-accent theme: Blue for 2R context, Green for 3R/4R/ALL
-  const activeAccent: AccentTheme = useMemo(() => {
-    if (activeTab === 'visor' && activeCatalog) {
-      return activeCatalog.segment === '2R' ? 'blue' : 'green';
-    }
-    if (activeTab === 'catalogos') {
-      if (selectedCatalogId && maps) {
-        const cat = maps.catalogMap.get(selectedCatalogId);
-        if (cat) return cat.segment === '2R' ? 'blue' : 'green';
-      }
-      return browserSegment === '2R' ? 'blue' : 'green';
-    }
-    if (activeTab === 'buscar') {
-      return segment === '2R' ? 'blue' : 'green';
-    }
-    if (activeTab === 'comparar') {
-      return compareSegment === '2R' ? 'blue' : 'green';
-    }
-    return 'green';
-  }, [activeTab, activeCatalog, selectedCatalogId, maps, browserSegment, segment, compareSegment]);
-
-  useEffect(() => {
-    applyTheme(settings.theme, activeAccent);
-  }, [settings.theme, activeAccent]);
 
   const catalogPlates = useMemo(
     () => (maps && activeCatalog ? maps.catalogPlatesMap.get(activeCatalog.id) || [] : []),

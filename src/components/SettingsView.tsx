@@ -234,7 +234,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="page-container">
       <div className="split-50">
         {/* Perfil del Asesor para Fichas HD */}
-        <section className="card green">
+        <section className="card blue">
           <div className="sec-head">
             <h1 className="sec-title">Datos del Asesor (Fichas HD)</h1>
             <span className={`badge ${hasAdvisorContactInfo(settings.advisor) ? 'b-ok' : 'b-neutral'}`}>
@@ -444,8 +444,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="button"
                       className="btn btn-sec btn-sm tabular-nums"
                       style={{
-                        borderColor: '#0B5ED7',
-                        color: moduleStats.cov2R.cached >= moduleStats.cov2R.total && moduleStats.cov2R.total > 0 ? 'var(--muted)' : '#0B5ED7',
+                        borderColor: 'var(--primary)',
+                        color: moduleStats.cov2R.cached >= moduleStats.cov2R.total && moduleStats.cov2R.total > 0 ? 'var(--muted)' : 'var(--primary)',
                       }}
                       disabled={moduleStats.cov2R.total === 0 || moduleStats.cov2R.cached >= moduleStats.cov2R.total}
                       onClick={() => onDownloadSegmentOffline(['2R'], `Módulo 2R (${moduleStats.count2R} catálogos)`)}
@@ -460,8 +460,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="button"
                       className="btn btn-sec btn-sm tabular-nums"
                       style={{
-                        borderColor: '#15803D',
-                        color: moduleStats.cov34.cached >= moduleStats.cov34.total && moduleStats.cov34.total > 0 ? 'var(--muted)' : '#15803D',
+                        borderColor: 'var(--primary)',
+                        color: moduleStats.cov34.cached >= moduleStats.cov34.total && moduleStats.cov34.total > 0 ? 'var(--muted)' : 'var(--primary)',
                       }}
                       disabled={moduleStats.cov34.total === 0 || moduleStats.cov34.cached >= moduleStats.cov34.total}
                       onClick={() =>
@@ -479,7 +479,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  className={`btn ${offlineTotal > 0 && offlineCachedCount >= offlineTotal ? 'btn-sec' : 'btn-green'} btn-sm`}
+                  className={`btn ${offlineTotal > 0 && offlineCachedCount >= offlineTotal ? 'btn-sec' : 'btn-pri'} btn-sm`}
                   style={{width: '100%'}}
                   disabled={offlineTotal === 0 || offlineCachedCount >= offlineTotal}
                   onClick={onDownloadAllOffline}

@@ -128,7 +128,7 @@ export const HdCardModal: React.FC<HdCardModalProps> = ({
         <div className="hd-modal-actions">
           <button
             type="button"
-            className="btn btn-green"
+            className="btn btn-pri"
             onClick={() =>
               void shareCardImage(dataUrl, filename, resolvedShareTitle, notify, {
                 errorMsg: shareErrorMsg,

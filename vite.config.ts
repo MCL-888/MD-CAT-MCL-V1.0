@@ -21,8 +21,8 @@ export default defineConfig(() => {
           short_name: 'MD Catálogos',
           description:
             'Catálogos técnicos interactivos offline de Refacciones MD: buscador instantáneo, diagramas HD, compatibilidades, reemplazos y kits.',
-          theme_color: '#0A2E20',
-          background_color: '#0A2E20',
+          theme_color: '#091E3A',
+          background_color: '#091E3A',
           display: 'standalone',
           orientation: 'any',
           start_url: './',

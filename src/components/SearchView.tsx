@@ -44,15 +44,7 @@ function getCardAccentClass(group: PartSearchGroup): string {
   if (group.fuels.lpgOnly) return 'red';
   if (group.replacedBy.length > 0 || group.replaces.length > 0) return 'purple';
   if (group.inKits.length > 0 || group.asKit) return 'amber';
-  if (group.segmentCounts['2R'] > 0 && group.segmentCounts['3R'] === 0 && group.segmentCounts['4R'] === 0) {
-    return 'blue';
-  }
-  if (group.segmentCounts['4R'] > 0 && group.segmentCounts['3R'] === 0 && group.segmentCounts['2R'] === 0) {
-    return 'green';
-  }
-  if (group.segmentCounts['3R'] > 0) return 'cyan';
-  if (group.segmentCounts['2R'] > 0) return 'blue';
-  return '';
+  return 'blue';
 }
 
 function formatQtyCell(val?: string): string {
@@ -273,17 +265,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={segment === t.id}
-                className={`seg-tab${
-                  segment === t.id
-                    ? t.id === '2R'
-                      ? ' active-blue'
-                      : t.id === '3R'
-                        ? ' active-cyan'
-                        : t.id === '4R'
-                          ? ' active-green'
-                          : ' active'
-                    : ''
-                }`}
+                className={`seg-tab${segment === t.id ? ' active' : ''}`}
                 onClick={() => {
                   onSegmentChange(t.id);
                   if (t.id === '2R' && fuel !== 'ALL') onFuelChange('ALL');

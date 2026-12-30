@@ -431,7 +431,7 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
               ) : (
                 <button
                   type="button"
-                  className={`btn ${activeCatalog.segment === '2R' ? 'btn-pri' : 'btn-green'} btn-sm`}
+                  className="btn btn-pri btn-sm"
                   onClick={() => onDownloadCatalogOffline(activeCatalog.id)}
                 >
                   {catCov.cached > 0
@@ -490,7 +490,7 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
                 <button
                   key={plate.id}
                   type="button"
-                  className={`card card-hover ${hasLpg ? 'red' : sm.cardClass}`}
+                  className={`card card-hover ${hasLpg ? 'red' : 'blue'}`}
                   onClick={() => onOpenPlate(activeCatalog, plate)}
                   style={{textAlign: 'left', marginBottom: 0, padding: '10px 12px'}}
                 >
@@ -528,7 +528,7 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
 
   return (
     <div className="page-container">
-      <div className={`card ${segment === '2R' ? 'blue' : ''}`}>
+      <div className="card blue">
         <div className="sec-head" style={{marginBottom: '10px', alignItems: 'center', flexWrap: 'wrap', gap: '10px'}}>
           <div style={{minWidth: 0, flex: '1 1 240px'}}>
             <h1 className="sec-title">Explorador de Catálogos</h1>
@@ -564,7 +564,7 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
             ) : (
               <button
                 type="button"
-                className={`btn ${segment === '2R' ? 'btn-pri' : 'btn-green'} btn-sm`}
+                className="btn btn-pri btn-sm"
                 onClick={() =>
                   segment === 'ALL'
                     ? onDownloadAllOffline()
@@ -603,17 +603,7 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
                   type="button"
                   role="tab"
                   aria-selected={segment === opt.id}
-                  className={`seg-tab${
-                    segment === opt.id
-                      ? opt.id === '2R'
-                        ? ' active-blue'
-                        : opt.id === '3R'
-                          ? ' active-cyan'
-                          : opt.id === '4R'
-                            ? ' active-green'
-                            : ' active'
-                      : ''
-                  }`}
+                  className={`seg-tab${segment === opt.id ? ' active' : ''}`}
                   onClick={() => onSegmentChange(opt.id)}
                 >
                   {opt.label}

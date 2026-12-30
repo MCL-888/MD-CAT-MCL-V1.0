@@ -148,46 +148,26 @@ export async function renderTechnicalCardPng(
   const isLpgOnly = Boolean(entry.lpgOnly || group?.fuels.lpgOnly);
   const showAdvisor = hasAdvisorContactInfo(advisor);
 
-  // Dynamic Blue (2R) vs Green (3R/4R) Canvas palette
-  const PAL = is2R
-    ? {
-        bg: '#EEF2F7',
-        border: '#CBD5E1',
-        headerBg: '#091E3A',
-        badgeGradA: '#0B5ED7',
-        badgeGradB: '#00B4D8',
-        brandSub: '#7DD3FC',
-        headerSub: '#DBEAFE',
-        pillBorder: 'rgba(125,211,252,0.45)',
-        pillText: '#E0F2FE',
-        specBg: '#F6F8FB',
-        text: '#10223B',
-        muted: '#5A6E89',
-        chipOffBg: '#E2E8F0',
-        advisorBg: '#EFF6FF',
-        advisorBorder: '#93C5FD',
-        advisorAccent: '#0B5ED7',
-        shadow: 'rgba(9, 30, 58, 0.14)',
-      }
-    : {
-        bg: '#F1F6F3',
-        border: '#CBE0D4',
-        headerBg: '#0A2E20',
-        badgeGradA: '#15803D',
-        badgeGradB: '#10B981',
-        brandSub: '#34D399',
-        headerSub: '#D1FAE5',
-        pillBorder: 'rgba(110,231,183,0.45)',
-        pillText: '#DCFCE7',
-        specBg: '#F6FAF7',
-        text: '#0F261C',
-        muted: '#4B6B5B',
-        chipOffBg: '#E4EFE8',
-        advisorBg: '#ECFDF5',
-        advisorBorder: '#86EFAC',
-        advisorAccent: '#15803D',
-        shadow: 'rgba(10, 46, 32, 0.14)',
-      };
+  // Unified Blue MD Catálogos Canvas palette (consistent across 2R, 3R, and 4R)
+  const PAL = {
+    bg: '#EEF2F7',
+    border: '#CBD5E1',
+    headerBg: '#091E3A',
+    badgeGradA: '#0B5ED7',
+    badgeGradB: '#00B4D8',
+    brandSub: '#7DD3FC',
+    headerSub: '#DBEAFE',
+    pillBorder: 'rgba(125,211,252,0.45)',
+    pillText: '#E0F2FE',
+    specBg: '#F6F8FB',
+    text: '#10223B',
+    muted: '#5A6E89',
+    chipOffBg: '#E2E8F0',
+    advisorBg: '#EFF6FF',
+    advisorBorder: '#93C5FD',
+    advisorAccent: '#0B5ED7',
+    shadow: 'rgba(9, 30, 58, 0.14)',
+  };
 
   const mCanvas = document.createElement('canvas');
   mCanvas.width = W;

@@ -102,30 +102,17 @@ export async function renderAnnotatedPlatePng(params: {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D no disponible.');
 
-  const is2R = catalog.segment === '2R';
-  const pal = is2R
-    ? {
-        headerBg: '#091E3A',
-        headerSub: '#7DD3FC',
-        border: '#CBD5E1',
-        legendBg: '#F6F8FB',
-        text: '#10223B',
-        muted: '#5A6E89',
-        advBg: '#EFF6FF',
-        advBorder: '#93C5FD',
-        advAccent: '#0B5ED7',
-      }
-    : {
-        headerBg: '#0A2E20',
-        headerSub: '#6EE7B7',
-        border: '#CBE0D4',
-        legendBg: '#F6FAF7',
-        text: '#0F261C',
-        muted: '#4B6B5B',
-        advBg: '#ECFDF5',
-        advBorder: '#86EFAC',
-        advAccent: '#15803D',
-      };
+  const pal = {
+    headerBg: '#091E3A',
+    headerSub: '#7DD3FC',
+    border: '#CBD5E1',
+    legendBg: '#F6F8FB',
+    text: '#10223B',
+    muted: '#5A6E89',
+    advBg: '#EFF6FF',
+    advBorder: '#93C5FD',
+    advAccent: '#0B5ED7',
+  };
 
   // Background
   ctx.fillStyle = '#FFFFFF';

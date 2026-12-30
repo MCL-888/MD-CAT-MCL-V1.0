@@ -2,7 +2,6 @@ export type Segment = '2R' | '3R' | '4R';
 export type SegmentFilter = 'ALL' | Segment;
 export type FuelFilter = 'ALL' | 'PET' | 'CNG' | 'LPG_ONLY';
 export type ActiveTab = 'buscar' | 'catalogos' | 'comparar' | 'visor' | 'ajustes';
-export type AccentTheme = 'green' | 'blue';
 
 export type VehicleSystemId =
   | 'glp_gnc'
@@ -206,23 +205,23 @@ export const SEGMENT_META: Record<
     fullLabel: '3 Ruedas',
     cardClass: 'cyan',
     badgeClass: 'b-cyan',
-    hex: '#0D9488',
+    hex: '#0096C7',
   },
   '4R': {
     label: '4R',
     fullLabel: '4 Ruedas',
-    cardClass: 'green',
-    badgeClass: 'b-ok',
-    hex: '#15803D',
+    cardClass: 'blue',
+    badgeClass: 'b-blue',
+    hex: '#1D4ED8',
   },
 };
 
 export const TONE_HEX = {
-  primary: '#15803D',
+  primary: '#0B5ED7',
   blue: '#0B5ED7',
   green: '#16A34A',
   amber: '#D97706',
   red: '#DC2626',
-  cyan: '#0D9488',
+  cyan: '#0096C7',
   purple: '#6D28D9',
 } as const;

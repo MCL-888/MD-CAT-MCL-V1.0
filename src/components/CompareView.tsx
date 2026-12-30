@@ -340,17 +340,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={segment === seg}
-                className={`seg-tab${
-                  segment === seg
-                    ? seg === '2R'
-                      ? ' active-blue'
-                      : seg === '3R'
-                        ? ' active-cyan'
-                        : seg === '4R'
-                          ? ' active-green'
-                          : ' active'
-                    : ''
-                }`}
+                className={`seg-tab${segment === seg ? ' active' : ''}`}
                 onClick={() => handleSegmentTab(seg)}
               >
                 {seg === 'ALL' ? 'Todos' : seg}
@@ -510,7 +500,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className={`card ${baseCatalog.segment === '2R' ? 'blue' : 'cyan'}`} style={{padding: '12px 14px'}}>
+            <div className="card blue" style={{padding: '12px 14px'}}>
               <div className="sec-head" style={{marginBottom: '8px'}}>
                 <div style={{fontSize: '13px', fontWeight: 700, color: 'var(--text)'}}>
                   Base: <span style={{color: SEGMENT_META[baseCatalog.segment].hex}}>{baseCatalog.segment}</span> · {baseCatalog.name}{' '}
@@ -534,14 +524,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       <th className="matrix-base-col">
                         <span
                           className="matrix-col-seg"
-                          style={{
-                            color:
-                              baseCatalog.segment === '2R'
-                                ? '#93C5FD'
-                                : baseCatalog.segment === '4R'
-                                  ? '#4ADE80'
-                                  : '#5EEAD4',
-                          }}
+                          style={{color: '#93C5FD'}}
                         >
                           BASE · {baseCatalog.segment}
                         </span>
@@ -554,14 +537,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                           <th key={tId} title={cat.name}>
                             <span
                               className="matrix-col-seg"
-                              style={{
-                                color:
-                                  cat.segment === '2R'
-                                    ? '#93C5FD'
-                                    : cat.segment === '4R'
-                                      ? '#4ADE80'
-                                      : '#5EEAD4',
-                              }}
+                              style={{color: '#7DD3FC'}}
                             >
                               {cat.segment}
                             </span>
@@ -653,7 +629,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
       {/* Matriz: Por pares */}
       {mode === 'pairwise' && (
-        <div className={`card ${segment === '2R' ? 'blue' : 'green'}`} style={{padding: '12px 14px'}}>
+        <div className="card blue" style={{padding: '12px 14px'}}>
           <div className="sec-head" style={{marginBottom: '8px'}}>
             <div style={{fontSize: '13px', fontWeight: 700, color: 'var(--text)'}}>
               Cruce por pares ·{' '}
@@ -689,14 +665,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                         <th key={colId} title={cat.name}>
                           <span
                             className="matrix-col-seg"
-                            style={{
-                              color:
-                                cat.segment === '2R'
-                                  ? '#93C5FD'
-                                  : cat.segment === '4R'
-                                    ? '#4ADE80'
-                                    : '#5EEAD4',
-                            }}
+                            style={{color: '#7DD3FC'}}
                           >
                             {cat.segment}
                           </span>
