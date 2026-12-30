@@ -2,6 +2,7 @@ import {Capacitor} from '@capacitor/core';
 import {Directory, Filesystem} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
 import type {
+  AdvisorContact,
   CatalogMeta,
   KitDefinition,
   PartEntry,
@@ -11,6 +12,7 @@ import type {
   PlatePin,
 } from '../types/catalog';
 import {SEGMENT_META, TONE_HEX} from '../types/catalog';
+import {hasAdvisorContactInfo} from './appSettings';
 import {isQtyActive} from './searchLogic';
 import {codesMatch, formatDiagramPartBadge} from './pinHelpers';
 import {drawPinMarkerOnCanvas} from './drawPinCanvas';
@@ -22,11 +24,24 @@ export interface TechnicalCardPayload {
   group?: PartSearchGroup | null;
   diagramUrl: string;
   pins?: PlatePin[];
+  advisor?: AdvisorContact;
 }
 
 const FONT_HEAD = '"Barlow Semi Condensed", "Segoe UI", Arial, sans-serif';
 const FONT_BODY = '"Barlow", "Segoe UI", Arial, sans-serif';
 const FONT_MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+async function waitForFontsReady(timeoutMs = 1200): Promise<void> {
+  try {
+    if (typeof document === 'undefined' || !document.fonts?.ready) return;
+    await Promise.race([
+      document.fonts.ready,
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch {
+    // non-fatal
+  }
+}
 
 function roundRect(
   ctx: CanvasRenderingContext2D,
@@ -48,6 +63,24 @@ function roundRect(
   ctx.lineTo(x, y + tl);
   ctx.quadraticCurveTo(x, y, x + tl, y);
   ctx.closePath();
+}
+
+function truncateText(ctx: CanvasRenderingContext2D, text: string, maxW: number): string {
+  const raw = String(text || '').trim();
+  if (!raw || maxW <= 20) return '';
+  if (ctx.measureText(raw).width <= maxW) return raw;
+  const ell = '…';
+  let lo = 0;
+  let hi = raw.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (ctx.measureText(raw.slice(0, mid) + ell).width <= maxW) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo > 0 ? raw.slice(0, lo).trimEnd() + ell : ell;
 }
 
 function wrapText(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
@@ -72,6 +105,7 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, maxW: number): st
 }
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
+  if (!src) return Promise.resolve(null);
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -92,13 +126,13 @@ function sanitizeFile(str: string): string {
 }
 
 /**
- * Renderiza una Ficha Técnica HD en Canvas 2D de 2000 px de ancho real (ideal para WhatsApp).
+ * Renderiza una Ficha Técnica HD en Canvas 2D de 2000 px de ancho real (ideal para compartir en HD).
  */
 export async function renderTechnicalCardPng(
   payload: TechnicalCardPayload,
 ): Promise<{dataUrl: string; filename: string}> {
-  const {entry, catalog, plate, group, diagramUrl, pins} = payload;
-  const img = await loadImage(diagramUrl);
+  const {entry, catalog, plate, group, diagramUrl, pins, advisor} = payload;
+  const [img] = await Promise.all([loadImage(diagramUrl), waitForFontsReady()]);
 
   const W = 1000;
   const SCALE = 2; // 2000 px reales de ancho
@@ -111,6 +145,7 @@ export async function renderTechnicalCardPng(
 
   const segMeta = SEGMENT_META[catalog.segment];
   const isLpgOnly = Boolean(entry.lpgOnly || group?.fuels.lpgOnly);
+  const showAdvisor = hasAdvisorContactInfo(advisor);
 
   const mCanvas = document.createElement('canvas');
   mCanvas.width = W;
@@ -157,12 +192,16 @@ export async function renderTechnicalCardPng(
   const noteLines = noteText ? wrapText(mctx, noteText, IW - 28) : [];
   const noteH = noteLines.length ? noteLines.length * 18 + 20 : 0;
 
+  // Advisor contact block
+  const advisorH = showAdvisor ? 64 : 0;
+
   const headerH = 112;
   const footerH = 48;
   let innerCursor = headerH + 20 + diagFrameH + 16 + specBoxH + 14 + compatH + 14;
   if (repH) innerCursor += repH + 14;
   if (kitH) innerCursor += kitH + 14;
   if (noteH) innerCursor += noteH + 12;
+  if (advisorH) innerCursor += advisorH + 12;
   const cardH = innerCursor + footerH;
   const totalH = OUTER * 2 + cardH;
 
@@ -209,6 +248,24 @@ export async function renderTechnicalCardPng(
   ctx.textBaseline = 'middle';
   ctx.fillText('MD', IX + 29, top + 56);
 
+  // Right segment & date pills (measure first so header subtitle never collides)
+  const segText = `${segMeta.label} · ${segMeta.fullLabel.toUpperCase()}`;
+  ctx.font = `800 12px ${FONT_BODY}`;
+  const sw = Math.max(120, ctx.measureText(segText).width + 26);
+  const sx = CARD_X + CARD_W - PAD - sw;
+
+  const dateStr = new Date().toLocaleDateString('es-MX', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  ctx.font = `700 12px ${FONT_BODY}`;
+  const dw = Math.max(118, ctx.measureText(dateStr).width + 24);
+  const dx = CARD_X + CARD_W - PAD - dw;
+
+  const rightPillStart = Math.min(sx, dx);
+  const headerTextMaxW = Math.max(240, rightPillStart - (IX + 74) - 16);
+
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#34D399';
@@ -221,29 +278,23 @@ export async function renderTechnicalCardPng(
 
   ctx.fillStyle = '#D1FAE5';
   ctx.font = `500 14px ${FONT_BODY}`;
-  ctx.fillText(`${catalog.name}  ·  Lámina ${plate.plateNo} — ${plate.titleEs}`, IX + 74, top + 88);
+  const headerSub = truncateText(
+    ctx,
+    `${catalog.name}  ·  Lámina ${plate.plateNo} — ${plate.titleEs}`,
+    headerTextMaxW,
+  );
+  ctx.fillText(headerSub, IX + 74, top + 88);
 
-  // Right segment & date pills
-  const segText = `${segMeta.label} · ${segMeta.fullLabel.toUpperCase()}`;
-  ctx.font = `800 12px ${FONT_BODY}`;
-  const sw = Math.max(120, ctx.measureText(segText).width + 26);
-  const sx = CARD_X + CARD_W - PAD - sw;
+  // Draw right pills
   roundRect(ctx, sx, top + 24, sw, 28, 14);
   ctx.fillStyle = segMeta.hex;
   ctx.fill();
   ctx.fillStyle = '#FFFFFF';
+  ctx.font = `800 12px ${FONT_BODY}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(segText, sx + sw / 2, top + 38.5);
 
-  const dateStr = new Date().toLocaleDateString('es-MX', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-  ctx.font = `700 12px ${FONT_BODY}`;
-  const dw = Math.max(118, ctx.measureText(dateStr).width + 24);
-  const dx = CARD_X + CARD_W - PAD - dw;
   roundRect(ctx, dx, top + 60, dw, 26, 8);
   ctx.fillStyle = 'rgba(255,255,255,0.12)';
   ctx.fill();
@@ -251,6 +302,7 @@ export async function renderTechnicalCardPng(
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.fillStyle = '#DCFCE7';
+  ctx.font = `700 12px ${FONT_BODY}`;
   ctx.fillText(dateStr, dx + dw / 2, top + 73.5);
   ctx.textBaseline = 'alphabetic';
 
@@ -413,11 +465,14 @@ export async function renderTechnicalCardPng(
   ctx.textAlign = 'left';
   ctx.fillStyle = '#FFFFFF';
   ctx.font = `800 12px ${FONT_BODY}`;
-  ctx.fillText(
-    `COMPATIBILIDAD EN CATÁLOGOS (${group ? group.catalogCount : 1} ${group && group.catalogCount === 1 ? 'CATÁLOGO' : group ? 'CATÁLOGOS' : 'CATÁLOGO'})`,
-    IX + 14,
-    y + 21,
-  );
+  const segParts = group
+    ? (['3R', '4R'] as const)
+        .filter((s) => group.segmentCounts[s] > 0)
+        .map((s) => `${s}: ${group.segmentCounts[s]}`)
+    : [];
+  const segBadgeSuffix = segParts.length > 0 ? `  ·  ${segParts.join(' · ')}` : '';
+  const compatHeader = `COMPATIBILIDAD EN CATÁLOGOS (${group ? group.catalogCount : 1} ${group && group.catalogCount === 1 ? 'CATÁLOGO' : group ? 'CATÁLOGOS' : 'CATÁLOGO'}${segBadgeSuffix})`;
+  ctx.fillText(truncateText(ctx, compatHeader, IW - 28), IX + 14, y + 21);
 
   let cy = y + 54;
   for (const occ of compatRows) {
@@ -430,15 +485,26 @@ export async function renderTechnicalCardPng(
     ctx.textAlign = 'center';
     ctx.fillText(sm.label, IX + 32, cy + 0.5);
 
+    const figLabel = occ.entry.figNo ? `Globo ${occ.entry.figNo}` : '';
+    ctx.font = `700 12px ${FONT_MONO}`;
+    const figW = figLabel ? ctx.measureText(figLabel).width + 16 : 0;
+
     ctx.textAlign = 'left';
     ctx.fillStyle = '#0F261C';
     ctx.font = `700 13px ${FONT_BODY}`;
-    ctx.fillText(`${occ.catalog.name}  —  Lám. ${occ.plate.plateNo}: ${occ.plate.titleEs}`, IX + 60, cy + 1);
+    const rowLabel = truncateText(
+      ctx,
+      `${occ.catalog.name}  —  Lám. ${occ.plate.plateNo}: ${occ.plate.titleEs}`,
+      IW - 60 - 14 - figW,
+    );
+    ctx.fillText(rowLabel, IX + 60, cy + 1);
 
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#4B6B5B';
-    ctx.font = `700 12px ${FONT_MONO}`;
-    ctx.fillText(occ.entry.figNo ? `Globo ${occ.entry.figNo}` : '', IX + IW - 14, cy + 1);
+    if (figLabel) {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#4B6B5B';
+      ctx.font = `700 12px ${FONT_MONO}`;
+      ctx.fillText(figLabel, IX + IW - 14, cy + 1);
+    }
     cy += 26;
   }
   if (compatList.length > 6) {
@@ -469,15 +535,22 @@ export async function renderTechnicalCardPng(
 
     let ry = y + 48;
     for (const r of reps) {
+      const pair = `${r.item.oldCode || '—'}  →  ${r.item.newCode || 'ELIMINADA'}`;
+      const leftStr = `${r.dir}:  ${pair}`;
       ctx.fillStyle = '#0F261C';
       ctx.font = `700 12.5px ${FONT_MONO}`;
-      const pair = `${r.item.oldCode || '—'}  →  ${r.item.newCode || 'ELIMINADA'}`;
-      ctx.fillText(`${r.dir}:  ${pair}`, IX + 18, ry);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#4B6B5B';
-      ctx.font = `600 11.5px ${FONT_BODY}`;
-      ctx.fillText([r.item.date, r.item.remarks].filter(Boolean).join(' · '), IX + IW - 14, ry);
-      ctx.textAlign = 'left';
+      const leftW = ctx.measureText(leftStr).width;
+      ctx.fillText(leftStr, IX + 18, ry);
+
+      const rightRaw = [r.item.date, r.item.remarks].filter(Boolean).join(' · ');
+      if (rightRaw) {
+        const rightMaxW = Math.max(80, IW - 36 - leftW - 14);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#4B6B5B';
+        ctx.font = `600 11.5px ${FONT_BODY}`;
+        ctx.fillText(truncateText(ctx, rightRaw, rightMaxW), IX + IW - 14, ry);
+        ctx.textAlign = 'left';
+      }
       ry += 28;
     }
     y += repH + 14;
@@ -508,7 +581,8 @@ export async function renderTechnicalCardPng(
       ctx.fillText(k.kitCode, IX + 18, ky);
       ctx.fillStyle = '#0F261C';
       ctx.font = `600 12.5px ${FONT_BODY}`;
-      ctx.fillText(`${k.kitDescription} (${k.items.length} pzas.)`, IX + 128, ky);
+      const desc = truncateText(ctx, `${k.kitDescription} (${k.items.length} pzas.)`, IW - 144);
+      ctx.fillText(desc, IX + 128, ky);
       ky += 28;
     }
     y += kitH + 14;
@@ -527,6 +601,50 @@ export async function renderTechnicalCardPng(
     ctx.font = `600 12.5px ${FONT_BODY}`;
     noteLines.forEach((ln, i) => ctx.fillText(ln, IX + 14, y + 22 + i * 18));
     y += noteH + 12;
+  }
+
+  // --- Advisor Contact Strip (optional) ---
+  if (showAdvisor && advisor) {
+    roundRect(ctx, IX, y, IW, advisorH, 12);
+    ctx.fillStyle = '#ECFDF5';
+    ctx.fill();
+    ctx.strokeStyle = '#86EFAC';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    roundRect(ctx, IX, y, 6, advisorH, [12, 0, 0, 12]);
+    ctx.fillStyle = '#15803D';
+    ctx.fill();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#15803D';
+    ctx.font = `800 10.5px ${FONT_BODY}`;
+    ctx.fillText('ASESOR DE CONTACTO', IX + 18, y + 18);
+
+    const primaryLine = [advisor.name, advisor.role].filter(Boolean).join('  ·  ');
+    const secondaryLine = [
+      advisor.phone ? `Tel/WA: ${advisor.phone}` : '',
+      advisor.email,
+      advisor.branch,
+    ]
+      .filter(Boolean)
+      .join('  ·  ');
+
+    ctx.fillStyle = '#0A2E20';
+    ctx.font = `800 14.5px ${FONT_BODY}`;
+    ctx.fillText(
+      truncateText(ctx, primaryLine || secondaryLine, IW - 34),
+      IX + 18,
+      y + 37,
+    );
+
+    if (primaryLine && secondaryLine) {
+      ctx.fillStyle = '#1F4334';
+      ctx.font = `600 12.5px ${FONT_BODY}`;
+      ctx.fillText(truncateText(ctx, secondaryLine, IW - 34), IX + 18, y + 54);
+    }
+
+    y += advisorH + 12;
   }
 
   // --- Footer ---
@@ -552,17 +670,22 @@ export async function renderTechnicalCardPng(
   };
 }
 
-function dataUrlToBlob(dataUrl: string): Blob {
-  const [meta, b64] = dataUrl.split(',');
-  const mime = /data:([^;]+)/.exec(meta)?.[1] || 'image/png';
-  const bin = atob(b64 || '');
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], {type: mime});
+async function dataUrlToBlobAsync(dataUrl: string): Promise<Blob> {
+  try {
+    const res = await fetch(dataUrl);
+    return await res.blob();
+  } catch {
+    const [meta, b64] = dataUrl.split(',');
+    const mime = /data:([^;]+)/.exec(meta)?.[1] || 'image/png';
+    const bin = atob(b64 || '');
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], {type: mime});
+  }
 }
 
 export async function downloadDataUrlPng(dataUrl: string, filename: string): Promise<void> {
-  const blob = dataUrlToBlob(dataUrl);
+  const blob = await dataUrlToBlobAsync(dataUrl);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -581,10 +704,10 @@ export async function shareCardImage(
   notify: (msg: string) => void,
   options?: {errorMsg?: string; fallbackMsg?: string},
 ): Promise<void> {
-  const blob = dataUrlToBlob(dataUrl);
+  const blob = await dataUrlToBlobAsync(dataUrl);
   const file = new File([blob], filename, {type: 'image/png'});
   const errorMsg = options?.errorMsg || 'No se pudo compartir la ficha en este dispositivo.';
-  const fallbackMsg = options?.fallbackMsg || 'Ficha HD descargada — lista para enviar por WhatsApp';
+  const fallbackMsg = options?.fallbackMsg || 'Ficha HD descargada — lista para compartir';
 
   if (Capacitor.isNativePlatform()) {
     try {

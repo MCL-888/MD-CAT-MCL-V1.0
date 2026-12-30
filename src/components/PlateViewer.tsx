@@ -1,5 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import type {
+  AdvisorContact,
   CatalogMeta,
   MarkerShape,
   PartEntry,
@@ -36,6 +37,7 @@ interface PlateViewerProps {
   activeGroup: PartSearchGroup | null;
   catalogBaseUrl: string;
   lruMaxMb: number;
+  advisor?: AdvisorContact;
   onSelectPlate: (plate: PlateInfo) => void;
   onSelectPartCode: (code: string) => void;
   onExportCard: (entry: PartEntry, diagramUrl: string, pins?: PlatePin[]) => void;
@@ -54,6 +56,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
   activeGroup,
   catalogBaseUrl,
   lruMaxMb,
+  advisor,
   onSelectPlate,
   onSelectPartCode,
   onExportCard,
@@ -67,6 +70,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
   const [loading, setLoading] = useState<boolean>(false);
   const [imgError, setImgError] = useState<string>('');
   const [tableFilter, setTableFilter] = useState<string>('');
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   // Multi-selection & diagram callout annotation state
   const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
@@ -106,11 +110,21 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
     pinchStartDist: 0,
     pinchStartScale: 1,
   });
+  const lastTapRef = useRef<{time: number; x: number; y: number}>({time: 0, x: 0, y: 0});
   const pointersRef = useRef<Map<number, {x: number; y: number}>>(new Map());
   const imgWrapRef = useRef<HTMLDivElement | null>(null);
   const viewerStageRef = useRef<HTMLDivElement | null>(null);
   const matchRowRef = useRef<HTMLTableRowElement | null>(null);
   const tableWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFullscreen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isFullscreen]);
 
   // Reset view & load saved pins when changing plate
   useEffect(() => {
@@ -118,6 +132,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
     setOffset({x: 0, y: 0});
     setTableFilter('');
     setPinMode(false);
+    setIsFullscreen(false);
     setActivePinTarget('');
     setAnnotatedPreview(null);
     const initialNorm = normalizePartCode(highlightCode);
@@ -376,6 +391,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
         selectedParts,
         pins,
         colorByCode,
+        advisor,
       });
       const title = `${catalog.name} · Lámina ${plate.plateNo} — ${plate.titleEs}`;
       if (format === 'pdf') {
@@ -434,7 +450,8 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
 
     if (pointersRef.current.size === 1) {
       dragRef.current = {
-        active: scale > 1 && !pinMode,
+        // Allow panning whenever zoomed in — even in pinMode (short taps still place pins)
+        active: scale > 1,
         moved: false,
         pinching: false,
         startX: e.clientX,
@@ -444,7 +461,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
         pinchStartDist: 0,
         pinchStartScale: scale,
       };
-      if (dragRef.current.active) {
+      if (dragRef.current.active && !pinMode) {
         e.currentTarget.setPointerCapture(e.pointerId);
       }
     }
@@ -471,20 +488,39 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
 
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
-    if (Math.hypot(dx, dy) > 6) {
+    if (Math.hypot(dx, dy) > 7) {
       dragRef.current.moved = true;
     }
-    if (!dragRef.current.active) return;
+    if (!dragRef.current.active || !dragRef.current.moved) return;
     setOffset(clampOffset(dragRef.current.baseX + dx, dragRef.current.baseY + dy, scale));
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const wasSingleTap =
+      pointersRef.current.size === 1 &&
+      !dragRef.current.moved &&
+      !dragRef.current.pinching &&
+      e.pointerType === 'touch';
+
     pointersRef.current.delete(e.pointerId);
     if (pointersRef.current.size < 2 && dragRef.current.pinching) {
       dragRef.current.pinching = false;
     }
     if (pointersRef.current.size === 0) {
       dragRef.current.active = false;
+    }
+
+    // Reliable double-tap zoom on mobile touch screens (touch-action: none suppresses native dblclick)
+    if (wasSingleTap && !pinMode) {
+      const now = Date.now();
+      const prev = lastTapRef.current;
+      const dist = Math.hypot(e.clientX - prev.x, e.clientY - prev.y);
+      if (now - prev.time < 300 && dist < 28) {
+        lastTapRef.current = {time: 0, x: 0, y: 0};
+        scale > 1 ? resetView() : adjustZoom(1.25);
+      } else {
+        lastTapRef.current = {time: now, x: e.clientX, y: e.clientY};
+      }
     }
   };
 
@@ -610,7 +646,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
       {/* Stage WebP HD con zoom, paneo y marcadores de flecha/círculo */}
       <div
         ref={viewerStageRef}
-        className={`viewer-stage${pinMode ? ' pin-mode-active' : ''}`}
+        className={`viewer-stage${pinMode ? ' pin-mode-active' : ''}${isFullscreen ? ' is-fullscreen' : ''}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -803,6 +839,15 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
           >
             1:1
           </button>
+          <button
+            type="button"
+            className="viewer-ctrl-btn"
+            aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Ver diagrama en pantalla completa'}
+            title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+            onClick={() => setIsFullscreen((v) => !v)}
+          >
+            {isFullscreen ? '✕' : '⛶'}
+          </button>
         </div>
       </div>
 
@@ -980,10 +1025,20 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
         </div>
       )}
 
-      {/* Tabla bilingüe interactiva con checkboxes multi-selección */}
+      {/* Tabla bilingüe interactiva (escritorio) + Tarjetas táctiles (móvil) */}
       <section aria-label="Lista de piezas de la lámina">
         <div className="sec-head" style={{marginBottom: '8px'}}>
-          <h2 className="sec-title">Despiece bilingüe ({plateParts.length} filas)</h2>
+          <div style={{display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap'}}>
+            <h2 className="sec-title">Despiece bilingüe ({plateParts.length} filas)</h2>
+            <button
+              type="button"
+              className="btn btn-sec btn-sm hide-wide"
+              style={{minHeight: '32px', padding: '3px 9px', fontSize: '11.5px'}}
+              onClick={handleToggleAllFiltered}
+            >
+              {allFilteredSelected ? 'Quitar todas' : 'Marcar todas'}
+            </button>
+          </div>
           <div style={{width: '240px', maxWidth: '100%'}}>
             <input
               type="search"
@@ -997,7 +1052,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
           </div>
         </div>
 
-        <div ref={tableWrapRef} className="tbl-wrap" style={{maxHeight: '520px', overflowY: 'auto'}}>
+        <div ref={tableWrapRef} className="tbl-wrap cmp-desktop-only" style={{maxHeight: '520px', overflowY: 'auto'}}>
           <table className="md-table">
             <thead>
               <tr>
@@ -1088,6 +1143,97 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
             </tbody>
           </table>
         </div>
+
+        {/* Vista móvil en tarjetas sin scroll horizontal ni vertical atrapado */}
+        <div className="cmp-mobile-only">
+          {filteredParts.length === 0 ? (
+            <div className="card amber" style={{textAlign: 'center', fontSize: '13px', color: 'var(--muted)'}}>
+              Ninguna fila coincide con “{tableFilter}”.
+            </div>
+          ) : (
+            filteredParts.map((part, idx) => {
+              const isSelected = selectedCodes.some((c) => codesMatch(c, part.code));
+              const isMatch =
+                Boolean(normHighlight) &&
+                (part.code === normHighlight || stripLeadingZeros(part.code) === strippedHighlight);
+              const rowColor = colorByCode.get(part.code);
+              const qtyParts = [
+                isQtyActive(part.qty.pet) ? `PET: ${part.qty.pet}` : '',
+                isQtyActive(part.qty.cng) ? `CNG: ${part.qty.cng}` : '',
+                isQtyActive(part.qty.lpg) ? `LPG: ${part.qty.lpg}` : '',
+              ].filter(Boolean);
+
+              return (
+                <div
+                  key={`m-part-${part.code}-${part.figNo}-${idx}`}
+                  className={`pv-part-card${isSelected ? ' is-selected' : ''}${isMatch ? ' is-match' : ''}${part.lpgOnly ? ' is-lpg' : ''}`}
+                  onClick={() => handleToggleCode(part.code)}
+                >
+                  <div className="pv-part-top">
+                    <div style={{display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flexWrap: 'wrap'}}>
+                      <input
+                        type="checkbox"
+                        className="row-check"
+                        checked={isSelected}
+                        aria-label={`Seleccionar código ${part.code}`}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => handleToggleCode(part.code)}
+                        style={rowColor ? {accentColor: rowColor} : undefined}
+                      />
+                      {isSelected && rowColor ? (
+                        <span className="fig-selected-badge mono" style={{background: rowColor}}>
+                          #{part.figNo || '—'}
+                        </span>
+                      ) : (
+                        <span className="badge b-neutral mono tabular-nums">
+                          #{part.figNo || '—'}
+                        </span>
+                      )}
+                      <span
+                        className="mono"
+                        style={{
+                          fontSize: '15px',
+                          fontWeight: 800,
+                          color: part.lpgOnly ? 'var(--red-text)' : 'var(--text)',
+                        }}
+                      >
+                        {part.code}
+                      </span>
+                      <CopyCodeButton code={part.code} onNotify={onNotify} size="xs" />
+                      {part.lpgOnly && <span className="badge b-err">GLP</span>}
+                    </div>
+                  </div>
+
+                  <div style={{fontSize: '13.5px', fontWeight: 700, color: 'var(--text)', lineHeight: 1.25}}>
+                    {part.descEs}
+                  </div>
+                  <div style={{fontSize: '11.5px', color: 'var(--muted)'}}>
+                    {part.descEn}
+                  </div>
+
+                  <div className="pv-part-foot">
+                    <div className="mono tabular-nums" style={{fontSize: '11.5px', fontWeight: 700, color: part.lpgOnly ? 'var(--red-text)' : 'var(--muted)'}}>
+                      {qtyParts.length > 0 ? qtyParts.join(' · ') : '—'}
+                      {part.notes ? ` · ${part.notes}` : ''}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sec btn-sm"
+                      style={{minHeight: '32px', padding: '3px 10px', fontSize: '11.5px'}}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectPartCode(part.code);
+                        onExportCard(part, imgUrl, pins);
+                      }}
+                    >
+                      Ficha HD
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
       </section>
 
       {annotatedPreview && (
@@ -1096,7 +1242,7 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
           filename={annotatedPreview.filename}
           partCode={`Lámina ${annotatedPreview.plateNo}`}
           heading={`Lámina marcada · Lámina ${annotatedPreview.plateNo}`}
-          subtitle="Comparte mediante el menú de Android o descarga la imagen PNG o PDF"
+          subtitle="Comparte mediante el menú nativo o descarga la imagen PNG HD o PDF"
           shareLabel="Compartir"
           shareTitle={annotatedPreview.title}
           downloadLabel="Descargar PNG"

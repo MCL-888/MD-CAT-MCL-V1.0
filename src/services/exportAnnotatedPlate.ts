@@ -1,7 +1,20 @@
-import type {CatalogMeta, PartEntry, PlateInfo, PlatePin} from '../types/catalog';
+import type {AdvisorContact, CatalogMeta, PartEntry, PlateInfo, PlatePin} from '../types/catalog';
+import {hasAdvisorContactInfo} from './appSettings';
 import {isQtyActive} from './searchLogic';
 import {codesMatch} from './pinHelpers';
 import {drawPinMarkerOnCanvas} from './drawPinCanvas';
+
+async function waitForFontsReady(timeoutMs = 1200): Promise<void> {
+  try {
+    if (typeof document === 'undefined' || !document.fonts?.ready) return;
+    await Promise.race([
+      document.fonts.ready,
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch {
+    // non-fatal
+  }
+}
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -11,6 +24,24 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error('No se pudo cargar la imagen del diagrama.'));
     img.src = src;
   });
+}
+
+function truncateText(ctx: CanvasRenderingContext2D, text: string, maxW: number): string {
+  const raw = String(text || '').trim();
+  if (!raw || maxW <= 20) return '';
+  if (ctx.measureText(raw).width <= maxW) return raw;
+  const ell = '…';
+  let lo = 0;
+  let hi = raw.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (ctx.measureText(raw.slice(0, mid) + ell).width <= maxW) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo > 0 ? raw.slice(0, lo).trimEnd() + ell : ell;
 }
 
 function drawRoundedRect(
@@ -41,25 +72,29 @@ export async function renderAnnotatedPlatePng(params: {
   selectedParts: PartEntry[];
   pins: PlatePin[];
   colorByCode: Map<string, string>;
+  advisor?: AdvisorContact;
 }): Promise<{dataUrl: string; filename: string}> {
-  const {catalog, plate, diagramUrl, selectedParts, pins, colorByCode} = params;
-  const img = await loadImage(diagramUrl);
+  const {catalog, plate, diagramUrl, selectedParts, pins, colorByCode, advisor} = params;
+  const [img] = await Promise.all([loadImage(diagramUrl), waitForFontsReady()]);
 
-  const canvasW = 1400;
-  const pad = 34;
-  const headerH = 92;
+  const canvasW = 1800;
+  const pad = 40;
+  const headerH = 108;
   const innerW = canvasW - pad * 2;
+  const showAdvisor = hasAdvisorContactInfo(advisor);
 
-  const scale = Math.min(innerW / img.naturalWidth, 820 / img.naturalHeight);
+  const scale = Math.min(innerW / img.naturalWidth, 1020 / img.naturalHeight);
   const drawW = Math.round(img.naturalWidth * scale);
   const drawH = Math.round(img.naturalHeight * scale);
   const drawX = Math.round((canvasW - drawW) / 2);
-  const drawY = headerH + 20;
+  const drawY = headerH + 24;
 
-  const rowH = 38;
-  const legendHeaderH = selectedParts.length > 0 ? 44 : 0;
+  const rowH = 44;
+  const legendHeaderH = selectedParts.length > 0 ? 50 : 0;
   const legendH = selectedParts.length > 0 ? legendHeaderH + selectedParts.length * rowH + 22 : 0;
-  const canvasH = drawY + drawH + 24 + legendH + 24;
+  const advisorH = showAdvisor ? 74 : 0;
+  const canvasH =
+    drawY + drawH + 26 + legendH + (advisorH ? advisorH + 18 : 0) + 34;
 
   const canvas = document.createElement('canvas');
   canvas.width = canvasW;
@@ -75,11 +110,11 @@ export async function renderAnnotatedPlatePng(params: {
   ctx.fillStyle = '#0A2E20';
   ctx.fillRect(0, 0, canvasW, headerH);
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 30px Barlow Semi Condensed, system-ui, sans-serif';
-  ctx.fillText(`MD CATÁLOGOS  ·  ${catalog.name}`, pad, 42);
+  ctx.font = '800 34px "Barlow Semi Condensed", system-ui, sans-serif';
+  ctx.fillText(truncateText(ctx, `MD CATÁLOGOS  ·  ${catalog.name}`, innerW), pad, 48);
   ctx.fillStyle = '#6EE7B7';
-  ctx.font = '600 20px Barlow, system-ui, sans-serif';
-  ctx.fillText(`Lámina ${plate.plateNo} — ${plate.titleEs}`, pad, 72);
+  ctx.font = '600 22px "Barlow", system-ui, sans-serif';
+  ctx.fillText(truncateText(ctx, `Lámina ${plate.plateNo} — ${plate.titleEs}`, innerW), pad, 84);
 
   // Diagram border & image
   ctx.strokeStyle = '#CBE0D4';
@@ -106,30 +141,32 @@ export async function renderAnnotatedPlatePng(params: {
       drawW,
       drawH,
       color,
-      scale: 1,
+      scale: 1.2,
     });
   }
 
+  let cursorY = drawY + drawH + 28;
+
   // Legend list of selected codes
   if (selectedParts.length > 0) {
-    let ly = drawY + drawH + 28;
+    const boxH = legendHeaderH + selectedParts.length * rowH + 10;
     ctx.fillStyle = '#F6FAF7';
     ctx.strokeStyle = '#CBE0D4';
     ctx.lineWidth = 1.5;
-    drawRoundedRect(ctx, pad, ly, innerW, legendHeaderH + selectedParts.length * rowH + 8, 12);
+    drawRoundedRect(ctx, pad, cursorY, innerW, boxH, 14);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#0A2E20';
-    ctx.font = '800 18px Barlow Semi Condensed, system-ui, sans-serif';
+    ctx.font = '800 21px "Barlow Semi Condensed", system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`CÓDIGOS SELECCIONADOS (${selectedParts.length})`, pad + 18, ly + 24);
+    ctx.fillText(`CÓDIGOS SELECCIONADOS (${selectedParts.length})`, pad + 22, cursorY + 26);
 
-    ly += legendHeaderH;
-    ctx.font = '800 16px ui-monospace, Menlo, monospace';
+    let ly = cursorY + legendHeaderH;
+    ctx.font = '800 18px ui-monospace, Menlo, monospace';
     const maxCodeW = selectedParts.reduce((max, p) => Math.max(max, ctx.measureText(p.code).width), 0);
-    const descX = Math.max(pad + 220, pad + 82 + Math.ceil(maxCodeW) + 20);
+    const descX = Math.max(pad + 260, pad + 96 + Math.ceil(maxCodeW) + 24);
 
     for (let i = 0; i < selectedParts.length; i++) {
       const part = selectedParts[i];
@@ -140,42 +177,84 @@ export async function renderAnnotatedPlatePng(params: {
         ctx.strokeStyle = '#DCEBE3';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(pad + 14, ry);
-        ctx.lineTo(pad + innerW - 14, ry);
+        ctx.moveTo(pad + 18, ry);
+        ctx.lineTo(pad + innerW - 18, ry);
         ctx.stroke();
       }
 
       // Color dot + figNo
       const figTxt = part.figNo ? `#${part.figNo}` : '—';
-      drawRoundedRect(ctx, pad + 18, ry + 7, 50, 24, 6);
+      drawRoundedRect(ctx, pad + 22, ry + 8, 58, 28, 7);
       ctx.fillStyle = color;
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 14px ui-monospace, Menlo, monospace';
+      ctx.font = '800 16px ui-monospace, Menlo, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(figTxt, pad + 43, ry + 19.5);
+      ctx.fillText(figTxt, pad + 51, ry + 22.5);
 
       // Part code
       ctx.textAlign = 'left';
       ctx.fillStyle = part.lpgOnly ? '#DC2626' : '#0F261C';
-      ctx.font = '800 16px ui-monospace, Menlo, monospace';
-      ctx.fillText(part.code, pad + 82, ry + 19.5);
+      ctx.font = '800 18px ui-monospace, Menlo, monospace';
+      ctx.fillText(part.code, pad + 96, ry + 22.5);
 
-      // Description
-      ctx.fillStyle = '#1F4334';
-      ctx.font = '600 15px Barlow, system-ui, sans-serif';
-      const desc = (part.descEs || part.descEn).slice(0, 68);
-      ctx.fillText(desc, descX, ry + 19.5);
-
-      // Qty summary
+      // Qty summary (measure first so description truncates safely)
       const qParts: string[] = [];
       if (isQtyActive(part.qty.pet)) qParts.push(`PET:${part.qty.pet}`);
       if (isQtyActive(part.qty.cng)) qParts.push(`CNG:${part.qty.cng}`);
       if (isQtyActive(part.qty.lpg)) qParts.push(`LPG:${part.qty.lpg}`);
+      const qtyStr = qParts.join('  ') || '—';
+      ctx.font = '700 16px ui-monospace, Menlo, monospace';
+      const qtyW = ctx.measureText(qtyStr).width + 24;
+
+      // Description
+      ctx.fillStyle = '#1F4334';
+      ctx.font = '600 17px "Barlow", system-ui, sans-serif';
+      const descMaxW = Math.max(120, pad + innerW - 22 - qtyW - descX);
+      ctx.fillText(truncateText(ctx, part.descEs || part.descEn, descMaxW), descX, ry + 22.5);
+
+      // Qty right-aligned
       ctx.textAlign = 'right';
       ctx.fillStyle = part.lpgOnly ? '#DC2626' : '#4B6B5B';
-      ctx.font = '700 14px ui-monospace, Menlo, monospace';
-      ctx.fillText(qParts.join('  ') || '—', pad + innerW - 18, ry + 19.5);
+      ctx.font = '700 16px ui-monospace, Menlo, monospace';
+      ctx.fillText(qtyStr, pad + innerW - 22, ry + 22.5);
+    }
+
+    cursorY += boxH + 18;
+  }
+
+  // Optional Advisor Contact Strip
+  if (showAdvisor && advisor) {
+    drawRoundedRect(ctx, pad, cursorY, innerW, advisorH, 12);
+    ctx.fillStyle = '#ECFDF5';
+    ctx.fill();
+    ctx.strokeStyle = '#86EFAC';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#15803D';
+    ctx.font = '800 13px "Barlow", system-ui, sans-serif';
+    ctx.fillText('ASESOR DE CONTACTO', pad + 22, cursorY + 23);
+
+    const primaryLine = [advisor.name, advisor.role].filter(Boolean).join('  ·  ');
+    const secondaryLine = [
+      advisor.phone ? `Tel/WA: ${advisor.phone}` : '',
+      advisor.email,
+      advisor.branch,
+    ]
+      .filter(Boolean)
+      .join('  ·  ');
+
+    ctx.fillStyle = '#0A2E20';
+    ctx.font = '800 18px "Barlow", system-ui, sans-serif';
+    ctx.fillText(truncateText(ctx, primaryLine || secondaryLine, innerW - 44), pad + 22, cursorY + 46);
+
+    if (primaryLine && secondaryLine) {
+      ctx.fillStyle = '#1F4334';
+      ctx.font = '600 15px "Barlow", system-ui, sans-serif';
+      ctx.fillText(truncateText(ctx, secondaryLine, innerW - 44), pad + 22, cursorY + 66);
     }
   }
 

@@ -18,6 +18,26 @@ export function collectCatalogAssetPaths(index: MasterCatalogIndex): string[] {
 }
 
 /**
+ * Collects all unique cover and plate image paths for a single catalog.
+ */
+export function collectSingleCatalogAssetPaths(
+  index: MasterCatalogIndex,
+  catalogId: string,
+): string[] {
+  const seen = new Set<string>();
+  const cat = index.catalogs.find((c) => c.id === catalogId);
+  if (cat?.coverPath?.trim()) {
+    seen.add(cat.coverPath.trim());
+  }
+  for (const plate of index.plates) {
+    if (plate.catalogId !== catalogId) continue;
+    const p = (plate.imagePath || '').trim();
+    if (p) seen.add(p);
+  }
+  return Array.from(seen);
+}
+
+/**
  * Computes exact coverage of cached IndexedDB keys against the current catalog assets.
  */
 export function computeOfflineCoverage(

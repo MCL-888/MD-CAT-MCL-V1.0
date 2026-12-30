@@ -15,7 +15,7 @@ interface CachedDiagramRecord {
   lastAccessedAt: number;
 }
 
-const MAX_MEMORY_URLS = 100;
+const MAX_MEMORY_URLS = 280;
 const TOUCH_THROTTLE_MS = 60_000;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -102,6 +102,31 @@ function openDb(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
+export async function requestPersistentStorage(): Promise<boolean | null> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage) return null;
+    if (typeof navigator.storage.persisted === 'function') {
+      const already = await navigator.storage.persisted();
+      if (already) return true;
+    }
+    if (typeof navigator.storage.persist === 'function') {
+      return await navigator.storage.persist();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function checkStoragePersisted(): Promise<boolean | null> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.persisted) return null;
+    return await navigator.storage.persisted();
+  } catch {
+    return null;
+  }
+}
+
 export async function getStoredMasterIndex(): Promise<MasterCatalogIndex | null> {
   try {
     const db = await openDb();
@@ -150,42 +175,81 @@ export async function fetchAndStoreIndexFromUrl(baseUrlOrJsonUrl: string): Promi
   return validated;
 }
 
+/**
+ * Checks in the background whether the remote catalog_index.json has newer data
+ * than the currently cached index. Returns the new index only if changed.
+ */
+export async function checkForRemoteIndexUpdate(
+  baseUrlOrJsonUrl: string,
+  current: MasterCatalogIndex,
+): Promise<MasterCatalogIndex | null> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const indexUrl = resolveIndexUrl(baseUrlOrJsonUrl);
+    const res = await fetch(indexUrl, {cache: 'no-cache', signal: controller.signal});
+    if (!res.ok) return null;
+    const raw = await res.json();
+    const validated = validateMasterIndex(raw);
+    const isDifferent =
+      validated.generatedAt !== current.generatedAt ||
+      validated.catalogs.length !== current.catalogs.length ||
+      validated.plates.length !== current.plates.length ||
+      validated.parts.length !== current.parts.length;
+    if (!isDifferent) return null;
+    await saveMasterIndex(validated);
+    return validated;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Cursor-based LRU eviction over the `lastAccessedAt` index.
+ * Avoids calling getAll() so all cached Blobs are never loaded into RAM at once.
+ */
 async function pruneDiagramCacheLru(maxBytes: number): Promise<void> {
   try {
-    const db = await openDb();
-    const records: CachedDiagramRecord[] = await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_DIAGRAMS, 'readonly');
-      const req = tx.objectStore(STORE_DIAGRAMS).getAll();
-      req.onsuccess = () => resolve((req.result as CachedDiagramRecord[]) || []);
-      req.onerror = () => reject(req.error);
-    });
-
-    let totalBytes = records.reduce((sum, r) => sum + (r.bytes || 0), 0);
-    if (totalBytes <= maxBytes) return;
-
-    // Sort oldest accessed first
-    records.sort((a, b) => (a.lastAccessedAt || 0) - (b.lastAccessedAt || 0));
-    const toDelete: string[] = [];
-    for (const rec of records) {
-      if (totalBytes <= maxBytes) break;
-      toDelete.push(rec.key);
-      totalBytes -= rec.bytes || 0;
+    if (!bytesByKeyCache) {
+      await getDiagramCacheStats(Math.round(maxBytes / (1024 * 1024)));
     }
+    if (bytesTotalCache <= maxBytes) return;
 
-    if (!toDelete.length) return;
+    const db = await openDb();
+    let remainingBytes = bytesTotalCache;
+
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_DIAGRAMS, 'readwrite');
       const store = tx.objectStore(STORE_DIAGRAMS);
-      for (const k of toDelete) {
-        store.delete(k);
-        removeCachedBytes(k);
-        lastTouchMemory.delete(k);
-        const memUrl = objectUrlMemory.get(k);
-        if (memUrl) {
-          URL.revokeObjectURL(memUrl);
-          objectUrlMemory.delete(k);
+      const idx = store.index('lastAccessedAt');
+      const req = idx.openCursor(null, 'next');
+
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor || remainingBytes <= maxBytes) {
+          return;
         }
-      }
+        const rec = cursor.value as CachedDiagramRecord;
+        const key = rec.key;
+        const sz = rec.bytes || rec.blob?.size || 0;
+        cursor.delete();
+        remainingBytes = Math.max(0, remainingBytes - sz);
+        removeCachedBytes(key);
+        lastTouchMemory.delete(key);
+        const memUrl = objectUrlMemory.get(key);
+        if (memUrl) {
+          try {
+            URL.revokeObjectURL(memUrl);
+          } catch {
+            // ignore
+          }
+          objectUrlMemory.delete(key);
+        }
+        cursor.continue();
+      };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -255,6 +319,9 @@ export async function getCachedDiagramObjectUrl(
   maxMb: number,
 ): Promise<{url: string; fromCache: boolean}> {
   const cacheKey = resolveCatalogAssetUrl(baseUrl, imagePath);
+  if (!cacheKey) {
+    throw new Error('Ruta de diagrama inválida.');
+  }
   const existingMem = getMemoryUrl(cacheKey);
   if (existingMem) {
     void touchDiagramAccess(cacheKey);
@@ -405,6 +472,7 @@ export async function getCachedBlobUrlIfPresent(
 ): Promise<string | null> {
   if (!imagePath) return null;
   const cacheKey = resolveCatalogAssetUrl(baseUrl, imagePath);
+  if (!cacheKey) return null;
   const mem = getMemoryUrl(cacheKey);
   if (mem) return mem;
   try {
@@ -452,7 +520,7 @@ export async function prefetchAllCatalogAssets(
   let skipped = 0;
   for (const relPath of assetPaths) {
     const key = resolveCatalogAssetUrl(baseUrl, relPath);
-    if (cachedKeys.has(key)) {
+    if (!key || cachedKeys.has(key)) {
       skipped += 1;
     } else {
       missing.push({relPath, key});

@@ -1952,3 +1952,198 @@ html[data-theme="dark"] .breakdown-link-btn { color: #6EE7B7; }
     animation-duration: 0.01ms !important;
   }
 }
+
+/* ============================================================================
+   Fase 1 Upgrades: Blue 2R Accent Tokens, Fullscreen Viewer, Mobile Part Cards
+   ============================================================================ */
+
+:root {
+  --blue: #0B5ED7;
+  --blue-text: #0847A6;
+  --blue-bg: #DBEAFE;
+}
+html[data-theme="dark"] {
+  --blue: #3B82F6;
+  --blue-text: #60A5FA;
+  --blue-bg: #0C254A;
+}
+
+.card.blue { border-left-color: var(--blue); }
+.b-blue { background: var(--blue-bg); color: var(--blue-text); }
+.seg-tab.active-blue { background: var(--blue); color: #FFFFFF; }
+.cover-fallback-2r {
+  background: linear-gradient(135deg, #091E3A 0%, #0B5ED7 100%);
+}
+
+/* Search hero end actions (Paste / Clear) */
+.search-hero-inp {
+  padding-right: 76px;
+}
+.search-hero-end-actions {
+  position: absolute;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.search-paste-btn {
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid #CBE0D4;
+  background: #ECFDF5;
+  color: #0A2E20;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.search-paste-btn:hover {
+  background: #D1FAE5;
+  border-color: #15803D;
+}
+.search-clear-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  background: #DCEBE3;
+  color: #0A2E20;
+  font-weight: 800;
+  font-size: 14px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+/* Cover card wrapper with favorite star & offline pill */
+.cover-card-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cover-card-wrap > .cover-card {
+  flex: 1;
+}
+.cover-fav-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(10, 46, 32, 0.22);
+  background: rgba(255, 255, 255, 0.92);
+  color: #4B6B5B;
+  font-size: 17px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+}
+.cover-fav-btn.is-fav {
+  color: #D97706;
+  background: #FFFBEB;
+  border-color: #F59E0B;
+}
+html[data-theme="dark"] .cover-fav-btn {
+  background: rgba(11, 36, 27, 0.9);
+  border-color: rgba(110, 231, 183, 0.3);
+  color: #8EB5A1;
+}
+html[data-theme="dark"] .cover-fav-btn.is-fav {
+  color: #FBBF24;
+  background: #382807;
+  border-color: #F59E0B;
+}
+.cover-offline-pill {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(21, 128, 61, 0.92);
+  color: #FFFFFF;
+  font-size: 10.5px;
+  font-weight: 800;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+/* Fullscreen diagram viewer */
+.viewer-stage.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  height: 100dvh !important;
+  min-height: 100dvh !important;
+  width: 100vw;
+  border-radius: 0;
+  border: 0;
+  margin: 0 !important;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: #FFFFFF;
+}
+.viewer-stage.is-fullscreen .viewer-img-wrap img {
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
+}
+.viewer-stage.is-fullscreen .viewer-controls {
+  bottom: calc(env(safe-area-inset-bottom) + 14px);
+  right: calc(env(safe-area-inset-right) + 14px);
+}
+
+/* Mobile PlateViewer part cards (zero horizontal scroll) */
+.pv-part-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+.pv-part-card.is-selected {
+  border-left-color: var(--primary);
+  background: rgba(21, 128, 61, 0.06);
+}
+html[data-theme="dark"] .pv-part-card.is-selected {
+  background: rgba(16, 185, 129, 0.14);
+}
+.pv-part-card.is-match {
+  border-color: var(--primary);
+  background: var(--cyan-soft);
+}
+.pv-part-card.is-lpg {
+  border-left-color: var(--red);
+  background: var(--red-bg);
+}
+.pv-part-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pv-part-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+/* Larger touch target for pin remove button on touch screens */
+@media (pointer: coarse) {
+  .pin-tag-x {
+    width: 22px;
+    height: 22px;
+    font-size: 13px;
+    margin-left: 3px;
+  }
+}

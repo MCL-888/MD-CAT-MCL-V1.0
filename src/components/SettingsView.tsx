@@ -1,6 +1,20 @@
-import React, {useRef, useState} from 'react';
-import type {AppSettings, DiagramCacheStats, MasterCatalogIndex, OfflineDownloadState} from '../types/catalog';
-import {hashPin} from '../services/appSettings';
+import React, {useEffect, useRef, useState} from 'react';
+import type {
+  AdvisorContact,
+  AppSettings,
+  DiagramCacheStats,
+  MasterCatalogIndex,
+  OfflineDownloadState,
+} from '../types/catalog';
+import {
+  hashPin,
+  hasAdvisorContactInfo,
+  isSafeHttpOrRelativeUrl,
+  sanitizeAdvisorContact,
+  sanitizeBaseUrl,
+  sanitizeSuiteUrl,
+  verifyPin,
+} from '../services/appSettings';
 import {computeOfflinePercent} from '../services/offlineHelpers';
 import {formatBytes} from '../services/searchLogic';
 
@@ -11,6 +25,7 @@ interface SettingsViewProps {
   offlineTotal: number;
   offlineCachedCount: number;
   offlineDownload: OfflineDownloadState;
+  storagePersisted: boolean | null;
   onDownloadAllOffline: () => void;
   onCancelOfflineDownload: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
@@ -28,6 +43,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   offlineTotal,
   offlineCachedCount,
   offlineDownload,
+  storagePersisted,
   onDownloadAllOffline,
   onCancelOfflineDownload,
   onUpdateSettings,
@@ -42,16 +58,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [lruMbInput, setLruMbInput] = useState(String(settings.lruMaxMb));
   const [loadingUrl, setLoadingUrl] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
+
+  // Advisor contact state
+  const [advisorDraft, setAdvisorDraft] = useState<AdvisorContact>(settings.advisor);
+
+  // PIN management state (require current PIN when modifying/disabling an active PIN)
+  const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
+  const [savingPin, setSavingPin] = useState(false);
+
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setLruMbInput(String(settings.lruMaxMb));
+  }, [settings.lruMaxMb]);
+
+  useEffect(() => {
+    setAdvisorDraft(settings.advisor);
+  }, [settings.advisor]);
 
   const cachePct =
     cacheStats.maxBytes > 0
       ? Math.min(100, Math.round((cacheStats.bytes / cacheStats.maxBytes) * 100))
       : 0;
 
+  const estimatedTotalMb = Math.max(1, Math.round((offlineTotal * 32) / 1024));
+
   const handleSaveAndReload = async () => {
-    const clean = baseUrlInput.trim() || './catalog-data/';
+    const raw = baseUrlInput.trim();
+    if (raw && !isSafeHttpOrRelativeUrl(raw)) {
+      notify('URL inválida. Usa https://, http://, ./ o una ruta relativa válida.');
+      return;
+    }
+    const clean = sanitizeBaseUrl(raw || './catalog-data/');
+    setBaseUrlInput(clean);
     onUpdateSettings({catalogBaseUrl: clean});
     setLoadingUrl(true);
     try {
@@ -81,104 +121,206 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleSaveSuiteUrl = () => {
-    onUpdateSettings({mdSuiteUrl: suiteUrlInput.trim()});
-    notify('URL de retorno a MD Suite guardada');
+    const raw = suiteUrlInput.trim();
+    if (raw && !isSafeHttpOrRelativeUrl(raw)) {
+      notify('URL de MD Suite inválida. Debe iniciar con https://, http:// o /.');
+      return;
+    }
+    const clean = sanitizeSuiteUrl(raw);
+    setSuiteUrlInput(clean);
+    onUpdateSettings({mdSuiteUrl: clean});
+    notify(clean ? 'URL de retorno a MD Suite guardada' : 'Enlace a MD Suite borrado');
   };
 
   const handleSaveLru = () => {
-    const n = Math.max(10, Math.min(500, parseInt(lruMbInput, 10) || 60));
+    const n = Math.max(10, Math.min(1000, parseInt(lruMbInput, 10) || 120));
     setLruMbInput(String(n));
     onUpdateSettings({lruMaxMb: n});
     notify(`Límite de caché LRU ajustado a ${n} MB`);
   };
 
-  const handleEnablePin = async () => {
+  const handleSaveAdvisor = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = sanitizeAdvisorContact(advisorDraft);
+    setAdvisorDraft(cleaned);
+    onUpdateSettings({advisor: cleaned});
+    notify(
+      hasAdvisorContactInfo(cleaned)
+        ? 'Datos del asesor guardados — aparecerán en tus Fichas HD'
+        : 'Preferencias de contacto guardadas',
+    );
+  };
+
+  const handleEnableOrChangePin = async () => {
     const clean = newPin.replace(/\D/g, '');
     if (clean.length < 4 || clean.length > 8) {
       notify('El PIN debe tener entre 4 y 8 dígitos.');
       return;
     }
-    const pinHash = await hashPin(clean);
-    onUpdateSettings({pinEnabled: true, pinHash});
-    setNewPin('');
-    notify('PIN de acceso activado.');
+    setSavingPin(true);
+    try {
+      if (settings.pinEnabled) {
+        const validCurrent = await verifyPin(currentPin, settings.pinHash);
+        if (!validCurrent) {
+          notify('Ingresa primero tu PIN actual correcto para cambiarlo.');
+          return;
+        }
+      }
+      const pinHash = await hashPin(clean);
+      onUpdateSettings({pinEnabled: true, pinHash});
+      setCurrentPin('');
+      setNewPin('');
+      notify(settings.pinEnabled ? 'PIN actualizado con cifrado PBKDF2.' : 'PIN de acceso activado.');
+    } finally {
+      setSavingPin(false);
+    }
   };
 
-  const handleDisablePin = () => {
-    onUpdateSettings({pinEnabled: false, pinHash: ''});
-    notify('PIN desactivado.');
+  const handleDisablePin = async () => {
+    setSavingPin(true);
+    try {
+      const validCurrent = await verifyPin(currentPin, settings.pinHash);
+      if (!validCurrent) {
+        notify('Ingresa tu PIN actual para poder desactivarlo.');
+        return;
+      }
+      onUpdateSettings({pinEnabled: false, pinHash: ''});
+      setCurrentPin('');
+      setNewPin('');
+      notify('PIN desactivado.');
+    } finally {
+      setSavingPin(false);
+    }
   };
+
+  const advisorPreviewParts = [
+    advisorDraft.name,
+    advisorDraft.role,
+    advisorDraft.phone ? `Tel/WA: ${advisorDraft.phone}` : '',
+    advisorDraft.email,
+    advisorDraft.branch,
+  ].filter(Boolean);
 
   return (
     <div className="page-container">
       <div className="split-50">
-        {/* Fuente de índice */}
-        <section className="card">
+        {/* Perfil del Asesor para Fichas HD */}
+        <section className="card green">
           <div className="sec-head">
-            <h1 className="sec-title">Índice de Catálogos (IndexedDB)</h1>
-            <span className="badge b-ok tabular-nums">{index.catalogs.length} cargado(s)</span>
+            <h1 className="sec-title">Datos del Asesor (Fichas HD)</h1>
+            <span className={`badge ${hasAdvisorContactInfo(settings.advisor) ? 'b-ok' : 'b-neutral'}`}>
+              {hasAdvisorContactInfo(settings.advisor) ? 'Visible en fichas' : 'Opcional'}
+            </span>
           </div>
           <p style={{fontSize: '12.5px', color: 'var(--muted)', margin: '0 0 10px 0'}}>
-            Los datos se guardan en IndexedDB (nunca en <span className="mono">localStorage</span>). Compatible con Cloudflare Pages hoy y Cloudflare R2 mañana.
+            Agrega tu nombre, teléfono y correo para que aparezcan automáticamente al pie de las Fichas Técnicas HD y láminas marcadas que envíes a clientes.
           </p>
 
-          <div className="subcard tabular-nums" style={{fontSize: '12.5px'}}>
-            <div><strong>Láminas:</strong> {index.plates.length} · <strong>Piezas:</strong> {index.parts.length.toLocaleString('es-MX')}</div>
-            <div><strong>Reemplazos:</strong> {index.replacements.length} · <strong>Kits:</strong> {index.kits.length}</div>
-            <div style={{color: 'var(--muted)', marginTop: '2px'}}>
-              Actualizado: {new Date(index.generatedAt).toLocaleString('es-MX')}
+          <form onSubmit={handleSaveAdvisor}>
+            <label className="compare-check-inline" style={{marginBottom: '10px', color: 'var(--text)'}}>
+              <input
+                type="checkbox"
+                className="row-check"
+                checked={advisorDraft.enabled}
+                onChange={(e) => setAdvisorDraft((prev) => ({...prev, enabled: e.target.checked}))}
+              />
+              <span>Incluir mis datos de contacto en Fichas HD y Láminas</span>
+            </label>
+
+            <div className="grid-2" style={{marginBottom: '8px'}}>
+              <div>
+                <label htmlFor="advName" className="field-lbl">Nombre del asesor</label>
+                <input
+                  id="advName"
+                  type="text"
+                  className="inp"
+                  maxLength={80}
+                  placeholder="Ej. Carlos Mendoza"
+                  value={advisorDraft.name}
+                  onChange={(e) => setAdvisorDraft((prev) => ({...prev, name: e.target.value}))}
+                />
+              </div>
+              <div>
+                <label htmlFor="advRole" className="field-lbl">Puesto / Área</label>
+                <input
+                  id="advRole"
+                  type="text"
+                  className="inp"
+                  maxLength={80}
+                  placeholder="Ej. Asesor de Refacciones"
+                  value={advisorDraft.role}
+                  onChange={(e) => setAdvisorDraft((prev) => ({...prev, role: e.target.value}))}
+                />
+              </div>
             </div>
-          </div>
 
-          <label htmlFor="baseUrlInput" className="field-lbl">
-            URL base de catálogos (VITE_CATALOG_BASE_URL)
-          </label>
-          <input
-            id="baseUrlInput"
-            type="text"
-            className="inp mono"
-            style={{fontSize: '12.5px', marginBottom: '8px'}}
-            value={baseUrlInput}
-            onChange={(e) => setBaseUrlInput(e.target.value)}
-            placeholder="./catalog-data/"
-          />
+            <div className="grid-2" style={{marginBottom: '8px'}}>
+              <div>
+                <label htmlFor="advPhone" className="field-lbl">Teléfono / WhatsApp</label>
+                <input
+                  id="advPhone"
+                  type="tel"
+                  className="inp mono"
+                  maxLength={40}
+                  placeholder="Ej. 55 1234 5678"
+                  value={advisorDraft.phone}
+                  onChange={(e) => setAdvisorDraft((prev) => ({...prev, phone: e.target.value}))}
+                />
+              </div>
+              <div>
+                <label htmlFor="advEmail" className="field-lbl">Correo electrónico</label>
+                <input
+                  id="advEmail"
+                  type="email"
+                  className="inp"
+                  maxLength={90}
+                  placeholder="asesor@refaccionesmd.com"
+                  value={advisorDraft.email}
+                  onChange={(e) => setAdvisorDraft((prev) => ({...prev, email: e.target.value}))}
+                />
+              </div>
+            </div>
 
-          <div className="grid-2">
-            <button
-              type="button"
-              className="btn btn-pri btn-sm"
-              disabled={loadingUrl}
-              onClick={() => void handleSaveAndReload()}
-            >
-              {loadingUrl ? 'Actualizando…' : 'Actualizar desde URL'}
+            <div style={{marginBottom: '10px'}}>
+              <label htmlFor="advBranch" className="field-lbl">Sucursal / Zona (opcional)</label>
+              <input
+                id="advBranch"
+                type="text"
+                className="inp"
+                maxLength={80}
+                placeholder="Ej. Matriz CDMX · Ruta Sur"
+                value={advisorDraft.branch}
+                onChange={(e) => setAdvisorDraft((prev) => ({...prev, branch: e.target.value}))}
+              />
+            </div>
+
+            {advisorDraft.enabled && advisorPreviewParts.length > 0 && (
+              <div className="subcard" style={{fontSize: '12px', marginBottom: '10px'}}>
+                <div style={{fontSize: '10.5px', fontWeight: 800, color: 'var(--primary)', textTransform: 'uppercase', marginBottom: '2px'}}>
+                  Vista previa en Ficha HD
+                </div>
+                <div style={{fontWeight: 700, color: 'var(--text)'}}>
+                  {advisorPreviewParts.join(' · ')}
+                </div>
+              </div>
+            )}
+
+            <button type="submit" className="btn btn-pri btn-sm" style={{width: '100%'}}>
+              Guardar datos de contacto
             </button>
-            <button
-              type="button"
-              className="btn btn-sec btn-sm"
-              onClick={() => fileRef.current?.click()}
-            >
-              Importar JSON local
-            </button>
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".json,application/json"
-              className="hidden"
-              onChange={(e) => void handleFileChange(e)}
-            />
-          </div>
+          </form>
         </section>
 
-        {/* Caché LRU de Diagramas WebP */}
+        {/* Caché LRU y Modo Offline */}
         <section className="card cyan">
           <div className="sec-head">
-            <h2 className="sec-title">Caché de diagramas WebP (LRU)</h2>
+            <h2 className="sec-title">Modo Offline y Caché WebP</h2>
             <span className="badge b-cyan tabular-nums">
               {cacheStats.count} archivos
             </span>
           </div>
           <p style={{fontSize: '12.5px', color: 'var(--muted)', margin: '0 0 10px 0'}}>
-            Las láminas WebP HD se descargan bajo demanda y se guardan localmente hasta el límite LRU. Limpiar esta caché <strong>no borra</strong> el índice de piezas.
+            Guarda las láminas en tu dispositivo para trabajar en campo sin señal. Limpiar esta caché <strong>no borra</strong> el índice ni tus marcas.
           </p>
 
           <div className="subcard">
@@ -197,16 +339,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 }}
               />
             </div>
+            {storagePersisted !== null && (
+              <div style={{fontSize: '11px', color: 'var(--muted)', marginTop: '5px'}}>
+                Almacenamiento persistente:{' '}
+                <strong style={{color: storagePersisted ? 'var(--green-text)' : 'var(--amber-text)'}}>
+                  {storagePersisted ? 'Protegido contra limpieza automática' : 'Estándar del navegador'}
+                </strong>
+              </div>
+            )}
           </div>
 
           <div style={{display: 'flex', gap: '8px', alignItems: 'flex-end', marginBottom: '10px'}}>
             <div style={{flex: 1}}>
-              <label htmlFor="lruLimitInput" className="field-lbl">Límite LRU (MB)</label>
+              <label htmlFor="lruLimitInput" className="field-lbl">Límite LRU (10 – 1000 MB)</label>
               <input
                 id="lruLimitInput"
                 type="number"
                 min={10}
-                max={500}
+                max={1000}
                 className="inp tabular-nums"
                 value={lruMbInput}
                 onChange={(e) => setLruMbInput(e.target.value)}
@@ -268,10 +418,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {offlineTotal > 0 && offlineCachedCount >= offlineTotal
                   ? 'Todos los catálogos guardados offline'
                   : offlineCachedCount > 0
-                    ? `Descargar faltantes para modo offline (${offlineTotal - offlineCachedCount})`
-                    : 'Descargar todo para modo offline (~13 MB)'}
+                    ? `Descargar faltantes (${offlineTotal - offlineCachedCount})`
+                    : `Descargar todo para modo offline (~${estimatedTotalMb} MB)`}
               </button>
             )}
+            <div style={{fontSize: '11px', color: 'var(--muted)', marginTop: '6px'}}>
+              Tip: también puedes descargar solo un catálogo específico desde la pestaña <strong>Catálogos</strong>.
+            </div>
           </div>
 
           <button
@@ -285,30 +438,73 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </section>
 
-        {/* Integración MD Suite & Apariencia */}
-        <section className="card green">
+        {/* Fuente de índice */}
+        <section className="card">
           <div className="sec-head">
-            <h2 className="sec-title">Enlace con MD Suite y Tema</h2>
+            <h2 className="sec-title">Índice de Catálogos (IndexedDB)</h2>
+            <span className="badge b-ok tabular-nums">{index.catalogs.length} cargado(s)</span>
+          </div>
+          <p style={{fontSize: '12.5px', color: 'var(--muted)', margin: '0 0 10px 0'}}>
+            El índice se guarda en IndexedDB y verifica actualizaciones automáticamente cuando hay conexión.
+          </p>
+
+          <div className="subcard tabular-nums" style={{fontSize: '12.5px'}}>
+            <div><strong>Láminas:</strong> {index.plates.length} · <strong>Piezas:</strong> {index.parts.length.toLocaleString('es-MX')}</div>
+            <div><strong>Reemplazos:</strong> {index.replacements.length} · <strong>Kits:</strong> {index.kits.length}</div>
+            <div style={{color: 'var(--muted)', marginTop: '2px'}}>
+              Actualizado: {new Date(index.generatedAt).toLocaleString('es-MX')}
+            </div>
           </div>
 
-          <label htmlFor="suiteUrlInput" className="field-lbl">
-            URL para regresar a MD Suite
+          <label htmlFor="baseUrlInput" className="field-lbl">
+            URL base de catálogos (VITE_CATALOG_BASE_URL)
           </label>
-          <div style={{display: 'flex', gap: '8px', marginBottom: '12px'}}>
-            <input
-              id="suiteUrlInput"
-              type="url"
-              className="inp"
-              value={suiteUrlInput}
-              onChange={(e) => setSuiteUrlInput(e.target.value)}
-              placeholder="https://mdsuite.tu-dominio.com"
-            />
-            <button type="button" className="btn btn-sec" onClick={handleSaveSuiteUrl}>
-              Guardar
+          <input
+            id="baseUrlInput"
+            type="text"
+            className="inp mono"
+            style={{fontSize: '12.5px', marginBottom: '8px'}}
+            value={baseUrlInput}
+            onChange={(e) => setBaseUrlInput(e.target.value)}
+            placeholder="./catalog-data/"
+          />
+
+          <div className="grid-2">
+            <button
+              type="button"
+              className="btn btn-pri btn-sm"
+              disabled={loadingUrl}
+              onClick={() => void handleSaveAndReload()}
+            >
+              {loadingUrl ? 'Actualizando…' : 'Actualizar desde URL'}
             </button>
+            <button
+              type="button"
+              className="btn btn-sec btn-sm"
+              onClick={() => fileRef.current?.click()}
+            >
+              Importar JSON local
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => void handleFileChange(e)}
+            />
+          </div>
+        </section>
+
+        {/* Integración MD Suite, Apariencia & PIN */}
+        <section className="card amber">
+          <div className="sec-head">
+            <h2 className="sec-title">Apariencia, MD Suite y PIN</h2>
+            <span className={`badge ${settings.pinEnabled ? 'b-ok' : 'b-neutral'}`}>
+              PIN {settings.pinEnabled ? 'activo' : 'desactivado'}
+            </span>
           </div>
 
-          <div className="seg-tabs" role="group" aria-label="Tema visual">
+          <div className="seg-tabs" role="group" aria-label="Tema visual" style={{marginBottom: '12px'}}>
             <button
               type="button"
               className={`seg-tab${settings.theme === 'light' ? ' active' : ''}`}
@@ -324,49 +520,87 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Modo oscuro
             </button>
           </div>
-        </section>
 
-        {/* Acceso por PIN opcional */}
-        <section className="card amber">
-          <div className="sec-head">
-            <h2 className="sec-title">Acceso por PIN (Opcional)</h2>
-            <span className={`badge ${settings.pinEnabled ? 'b-ok' : 'b-neutral'}`}>
-              {settings.pinEnabled ? 'Activo' : 'Desactivado'}
-            </span>
-          </div>
-          <p style={{fontSize: '12.5px', color: 'var(--muted)', margin: '0 0 10px 0'}}>
-            Protege el acceso en dispositivos compartidos con un PIN local cifrado (SHA-256).
-          </p>
-
-          <label htmlFor="newPinInput" className="field-lbl">
-            {settings.pinEnabled ? 'Cambiar PIN (4 a 8 dígitos)' : 'Definir nuevo PIN (4 a 8 dígitos)'}
+          <label htmlFor="suiteUrlInput" className="field-lbl">
+            URL para regresar a MD Suite
           </label>
-          <div style={{display: 'flex', gap: '8px', marginBottom: '10px'}}>
+          <div style={{display: 'flex', gap: '8px', marginBottom: '14px'}}>
             <input
-              id="newPinInput"
-              type="password"
-              inputMode="numeric"
-              maxLength={8}
-              className="inp mono"
-              placeholder="••••"
-              value={newPin}
-              onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+              id="suiteUrlInput"
+              type="url"
+              className="inp"
+              value={suiteUrlInput}
+              onChange={(e) => setSuiteUrlInput(e.target.value)}
+              placeholder="https://mdsuite.tu-dominio.com"
             />
-            <button type="button" className="btn btn-pri" onClick={() => void handleEnablePin()}>
-              Activar
+            <button type="button" className="btn btn-sec" onClick={handleSaveSuiteUrl}>
+              Guardar
             </button>
           </div>
 
-          {settings.pinEnabled && (
-            <div className="grid-2">
-              <button type="button" className="btn btn-sec btn-sm" onClick={onLockNow}>
-                Bloquear ahora
-              </button>
-              <button type="button" className="btn btn-sec btn-sm" onClick={handleDisablePin}>
-                Desactivar PIN
+          <div style={{borderTop: '1px solid var(--border)', paddingTop: '12px'}}>
+            <div style={{fontSize: '12.5px', color: 'var(--muted)', marginBottom: '8px'}}>
+              Protege el acceso en dispositivos compartidos con un PIN local cifrado (PBKDF2-SHA256 con salt aleatorio).
+            </div>
+
+            {settings.pinEnabled && (
+              <div style={{marginBottom: '8px'}}>
+                <label htmlFor="currentPinInput" className="field-lbl">
+                  PIN actual (requerido para cambiar o desactivar)
+                </label>
+                <input
+                  id="currentPinInput"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  className="inp mono"
+                  placeholder="••••"
+                  value={currentPin}
+                  onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))}
+                />
+              </div>
+            )}
+
+            <label htmlFor="newPinInput" className="field-lbl">
+              {settings.pinEnabled ? 'Nuevo PIN (4 a 8 dígitos)' : 'Definir PIN de acceso (4 a 8 dígitos)'}
+            </label>
+            <div style={{display: 'flex', gap: '8px', marginBottom: '10px'}}>
+              <input
+                id="newPinInput"
+                type="password"
+                inputMode="numeric"
+                maxLength={8}
+                className="inp mono"
+                placeholder="••••"
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+              />
+              <button
+                type="button"
+                className="btn btn-pri"
+                disabled={savingPin}
+                onClick={() => void handleEnableOrChangePin()}
+              >
+                {savingPin ? '…' : settings.pinEnabled ? 'Cambiar' : 'Activar'}
               </button>
             </div>
-          )}
+
+            {settings.pinEnabled && (
+              <div className="grid-2">
+                <button type="button" className="btn btn-sec btn-sm" onClick={onLockNow}>
+                  Bloquear ahora
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sec btn-sm"
+                  disabled={savingPin}
+                  onClick={() => void handleDisablePin()}
+                >
+                  Desactivar PIN
+                </button>
+              </div>
+            )}
+          </div>
         </section>
       </div>
     </div>

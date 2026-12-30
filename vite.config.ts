@@ -50,8 +50,8 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['assets/aistudio/**'],
-          navigateFallbackDenylist: [/^\/catalog-data\//],
+          globIgnores: ['assets/aistudio/**', 'catalog-data/**'],
+          navigateFallbackDenylist: [/\/catalog-data\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -82,26 +82,13 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /\/catalog-data\/.*\.webp$/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'md-catalog-images-cache',
-                expiration: {
-                  maxEntries: 1200,
-                  maxAgeSeconds: 60 * 60 * 24 * 90,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
               urlPattern: /\/catalog-data\/.*\.json$/i,
-              handler: 'StaleWhileRevalidate',
+              handler: 'NetworkFirst',
               options: {
                 cacheName: 'md-catalog-json-cache',
+                networkTimeoutSeconds: 6,
                 expiration: {
-                  maxEntries: 30,
+                  maxEntries: 10,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
                 cacheableResponse: {
@@ -112,7 +99,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: process.env.ENABLE_PWA_DEV === 'true',
           type: 'module',
         },
       }),
@@ -154,6 +141,7 @@ export default defineConfig(() => {
         'react-dom/client',
         'react/jsx-runtime',
         'react/jsx-dev-runtime',
+        '@capacitor/app',
         '@capacitor/core',
         '@capacitor/filesystem',
         '@capacitor/share',

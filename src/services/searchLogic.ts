@@ -41,12 +41,26 @@ export function resolveCatalogBaseUrl(configured?: string): string {
   return raw.endsWith('/') ? raw : `${raw}/`;
 }
 
+export function sanitizeRelativeAssetPath(raw?: string): string {
+  const s = String(raw || '').trim().replace(/\\/g, '/');
+  if (!s) return '';
+  // Reject dangerous schemes, external URLs, control chars, or directory traversal
+  if (/^(https?:|data:|blob:|javascript:|vbscript:)/i.test(s) || s.startsWith('//')) return '';
+  if (/[\u0000-\u001f\u007f]/.test(s)) return '';
+  const clean = s.replace(/^\/+/, '');
+  const parts = clean.split('/').filter(Boolean);
+  if (!parts.length || parts.some((p) => p === '..' || p === '.')) return '';
+  return parts.join('/');
+}
+
 export function resolveCatalogAssetUrl(baseUrl: string, relativePath: string): string {
   const cleanRel = String(relativePath || '').replace(/^\/+/, '');
-  if (/^https?:\/\//i.test(cleanRel) || cleanRel.startsWith('data:') || cleanRel.startsWith('blob:')) {
+  if (/^blob:/i.test(cleanRel)) {
     return cleanRel;
   }
-  return `${resolveCatalogBaseUrl(baseUrl)}${cleanRel}`;
+  const safeRel = sanitizeRelativeAssetPath(cleanRel);
+  if (!safeRel) return '';
+  return `${resolveCatalogBaseUrl(baseUrl)}${safeRel}`;
 }
 
 export function resolveIndexUrl(baseUrl: string): string {
@@ -72,11 +86,19 @@ export function validateMasterIndex(data: unknown): MasterCatalogIndex {
   if (!Array.isArray(obj.catalogs) || !Array.isArray(obj.plates) || !Array.isArray(obj.parts)) {
     throw new Error('Faltan arreglos requeridos (catalogs, plates, parts) en catalog_index.json.');
   }
-  const allowedCatalogs = obj.catalogs.filter(
-    (c): c is CatalogMeta => Boolean(c) && (c.segment === '3R' || c.segment === '4R'),
-  );
+  const allowedCatalogs = obj.catalogs
+    .filter((c): c is CatalogMeta => Boolean(c) && (c.segment === '3R' || c.segment === '4R'))
+    .map((c) => ({
+      ...c,
+      coverPath: c.coverPath ? sanitizeRelativeAssetPath(c.coverPath) || undefined : undefined,
+    }));
   const allowedCatalogIds = new Set(allowedCatalogs.map((c) => c.id));
-  const allowedPlates = obj.plates.filter((pl) => allowedCatalogIds.has(pl.catalogId));
+  const allowedPlates = obj.plates
+    .filter((pl) => allowedCatalogIds.has(pl.catalogId))
+    .map((pl) => ({
+      ...pl,
+      imagePath: sanitizeRelativeAssetPath(pl.imagePath),
+    }));
   const allowedPlateIds = new Set(allowedPlates.map((pl) => pl.id));
 
   return {
@@ -345,19 +367,94 @@ function computeCodeMatchScore(
   return 0;
 }
 
+const MECHANICAL_SYNONYM_GROUPS: readonly (readonly string[])[] = [
+  ['balata', 'balatas', 'zapata', 'zapatas', 'pastilla', 'brake shoe', 'brake pad', 'lining'],
+  ['empaque', 'empaques', 'junta', 'juntas', 'gasket'],
+  ['reten', 'retenes', 'sello', 'oil seal', 'seal'],
+  ['balero', 'baleros', 'rodamiento', 'cojinete', 'bearing'],
+  ['embrague', 'clutch'],
+  ['chicote', 'chicotes', 'cable'],
+  ['mofle', 'silenciador', 'escape', 'silencer', 'exhaust'],
+  ['bujia', 'bujias', 'spark plug'],
+  ['amortiguador', 'amortiguadores', 'shock'],
+  ['carburador', 'carburetor', 'carburettor'],
+  ['biela', 'connecting rod'],
+  ['ciguenal', 'crankshaft'],
+  ['piston', 'embolo'],
+  ['rin', 'llanta', 'rueda', 'wheel', 'rim'],
+  ['faro', 'head lamp', 'headlamp', 'headlight'],
+  ['calavera', 'tail lamp', 'taillamp', 'taillight'],
+  ['marcha', 'arranque', 'starter'],
+  ['cadena', 'chain'],
+  ['sprocket', 'catarina', 'estrella', 'pinon'],
+  ['horquilla', 'telescopica', 'fork'],
+  ['manubrio', 'handlebar', 'handle'],
+  ['salpicadera', 'guardafango', 'lodera', 'fender'],
+  ['asiento', 'seat'],
+  ['tanque', 'tank'],
+  ['filtro', 'filter'],
+  ['bobina', 'coil'],
+  ['estator', 'stator', 'magneto'],
+  ['regulador', 'rectificador', 'regulator', 'rectifier'],
+  ['velocimetro', 'tablero', 'speedometer'],
+  ['bomba', 'pump'],
+  ['valvula', 'valvulas', 'valve'],
+  ['resorte', 'muelle', 'spring'],
+  ['tornillo', 'perno', 'bolt', 'screw'],
+  ['tuerca', 'nut'],
+  ['rondana', 'arandela', 'washer'],
+  ['buje', 'bushing', 'bush'],
+  ['palanca', 'lever'],
+  ['espejo', 'mirror'],
+  ['freno', 'frenos', 'brake'],
+  ['carter', 'crankcase'],
+  ['cabeza', 'culata', 'cylinder head'],
+];
+
+const SYNONYM_MAP = new Map<string, readonly string[]>();
+for (const group of MECHANICAL_SYNONYM_GROUPS) {
+  for (const term of group) {
+    SYNONYM_MAP.set(term, group);
+  }
+}
+
+export function getTokenAlternatives(token: string): readonly string[] {
+  return SYNONYM_MAP.get(token) || [token];
+}
+
+function tokenMatchesHay(hay: string, alts: readonly string[]): boolean {
+  for (let i = 0; i < alts.length; i++) {
+    if (hay.includes(alts[i])) return true;
+  }
+  return false;
+}
+
 function computeTextMatchScorePrecomputed(
   searchHay: string,
   descHay: string,
   queryTokens: string[],
+  tokenAlts: readonly (readonly string[])[],
 ): number {
   if (!queryTokens.length) return 0;
+  let usedSynonym = false;
   for (let i = 0; i < queryTokens.length; i++) {
-    if (!searchHay.includes(queryTokens[i])) return 0;
+    if (searchHay.includes(queryTokens[i])) continue;
+    const alts = tokenAlts[i];
+    if (alts.length > 1 && tokenMatchesHay(searchHay, alts)) {
+      usedSynonym = true;
+      continue;
+    }
+    return 0;
   }
+  let allInDesc = true;
   for (let i = 0; i < queryTokens.length; i++) {
-    if (!descHay.includes(queryTokens[i])) return 30;
+    if (!tokenMatchesHay(descHay, tokenAlts[i])) {
+      allInDesc = false;
+      break;
+    }
   }
-  return 48;
+  if (!allInDesc) return usedSynonym ? 26 : 30;
+  return usedSynonym ? 42 : 48;
 }
 
 export function getSegmentBreakdown(
@@ -447,6 +544,7 @@ export function searchCatalogIndex(
   const queryTokens = normalizeText(trimmed)
     .split(/\s+/)
     .filter((t) => t.length >= 2);
+  const tokenAlts = queryTokens.map((t) => getTokenAlternatives(t));
 
   const grouped = new Map<
     string,
@@ -479,7 +577,7 @@ export function searchCatalogIndex(
           ? computeCodeMatchScore(entry.code, strippedCode, queryNorm, queryStripped)
           : 0;
       const textScore = queryTokens.length
-        ? computeTextMatchScorePrecomputed(searchHay, descHay, queryTokens)
+        ? computeTextMatchScorePrecomputed(searchHay, descHay, queryTokens, tokenAlts)
         : 0;
       score = codeScore > textScore ? codeScore : textScore;
       if (score === 0) continue;

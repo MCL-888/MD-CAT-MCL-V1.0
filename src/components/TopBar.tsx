@@ -1,4 +1,5 @@
 import React from 'react';
+import {sanitizeSuiteUrl} from '../services/appSettings';
 import {PWAInstallButton} from './PWAInstallButton';
 
 interface TopBarProps {
@@ -24,6 +25,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onGoHome,
   onOpenSettings,
 }) => {
+  const safeSuiteUrl = sanitizeSuiteUrl(mdSuiteUrl);
   return (
     <header className="topbar">
       <button
@@ -53,9 +55,9 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <PWAInstallButton compact />
 
-        {mdSuiteUrl ? (
+        {safeSuiteUrl ? (
           <a
-            href={mdSuiteUrl}
+            href={safeSuiteUrl}
             className="suite-link-btn"
             rel="noopener noreferrer"
             title="Regresar a MD Suite"

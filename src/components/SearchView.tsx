@@ -1,4 +1,4 @@
-import React, {useDeferredValue, useMemo} from 'react';
+import React, {useDeferredValue, useMemo, useState} from 'react';
 import type {
   FuelFilter,
   MasterCatalogIndex,
@@ -7,6 +7,7 @@ import type {
   SegmentFilter,
 } from '../types/catalog';
 import {SEGMENT_META} from '../types/catalog';
+import {clearRecentSearches, loadRecentSearches, saveRecentSearch} from '../services/appSettings';
 import {isQtyActive, type PrecomputedMaps, searchCatalogIndex} from '../services/searchLogic';
 import {CopyCodeButton} from './CopyCodeButton';
 
@@ -36,14 +37,7 @@ const SEG_TABS: {id: SegmentFilter; label: string}[] = [
   {id: '4R', label: '4R'},
 ];
 
-const QUICK_EXAMPLES = [
-  {code: '39128321', label: '39128321 · En 8 catálogos'},
-  {code: 'AU172078', label: 'AU172078 · Válvula GLP'},
-  {code: 'AN101418', label: 'AN101418 · Reemplazo'},
-  {code: 'DK101067', label: 'DK101067 · En Kit'},
-  {code: '01100342', label: '01100342 · Ceros iniciales'},
-  {code: 'valvula', label: 'valvula · Texto ES'},
-];
+const INITIAL_OCCURRENCES_VISIBLE = 5;
 
 function getCardAccentClass(group: PartSearchGroup): string {
   if (group.fuels.lpgOnly) return 'red';
@@ -82,6 +76,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
   const deferredQuery = useDeferredValue(query);
   const hasFilters = Boolean(deferredQuery.trim()) || segment !== 'ALL' || fuel !== 'ALL' || onlyReplacements || onlyKits;
   const isStale = query !== deferredQuery;
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   const {groups, totalMatches} = useMemo(() => {
     if (!hasFilters) return {groups: [], totalMatches: 0};
@@ -94,7 +90,83 @@ export const SearchView: React.FC<SearchViewProps> = ({
     });
   }, [index, maps, deferredQuery, segment, fuel, onlyReplacements, onlyKits, hasFilters]);
 
+  // Build quick examples dynamically from the active index
+  const quickExamples = useMemo(() => {
+    const out: {code: string; label: string}[] = [];
+    const seen = new Set<string>();
+
+    // Most shared part across catalogs
+    let bestSharedCode = '';
+    let bestSharedCount = 0;
+    for (const entries of maps.partsByGroupKey.values()) {
+      const catSet = new Set(entries.map((e) => e.catalogId));
+      if (catSet.size > bestSharedCount) {
+        bestSharedCount = catSet.size;
+        bestSharedCode = entries[0].code;
+      }
+    }
+    if (bestSharedCode && bestSharedCount >= 2) {
+      seen.add(bestSharedCode);
+      out.push({code: bestSharedCode, label: `${bestSharedCode} · En ${bestSharedCount} catálogos`});
+    }
+
+    // LPG-only part
+    const lpgPart = index.parts.find((p) => p.lpgOnly && !seen.has(p.code));
+    if (lpgPart) {
+      seen.add(lpgPart.code);
+      out.push({code: lpgPart.code, label: `${lpgPart.code} · Solo GLP`});
+    }
+
+    // Replacement part
+    const rep = index.replacements.find((r) => r.oldCode && !seen.has(r.oldCode));
+    if (rep?.oldCode) {
+      seen.add(rep.oldCode);
+      out.push({code: rep.oldCode, label: `${rep.oldCode} · Reemplazo`});
+    }
+
+    // Kit item
+    const kitItem = index.kits.find((k) => k.items.length > 0 && !seen.has(k.items[0].code))?.items[0];
+    if (kitItem?.code) {
+      seen.add(kitItem.code);
+      out.push({code: kitItem.code, label: `${kitItem.code} · En Kit`});
+    }
+
+    // Leading-zero part
+    const zeroPart = index.parts.find((p) => p.code.startsWith('0') && !seen.has(p.code));
+    if (zeroPart) {
+      seen.add(zeroPart.code);
+      out.push({code: zeroPart.code, label: `${zeroPart.code} · Ceros iniciales`});
+    }
+
+    out.push({code: 'balata', label: 'balata · Sinónimo ES/EN'});
+    return out;
+  }, [index, maps]);
+
   const lpgTotal = maps.lpgOnlyCount;
+
+  const recordSearch = (term: string) => {
+    const clean = term.trim();
+    if (clean.length < 2) return;
+    setRecentSearches(saveRecentSearch(clean));
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      if (!navigator.clipboard?.readText) {
+        onNotify?.('Tu navegador no permite pegar automáticamente; usa mantener presionado en el campo.');
+        return;
+      }
+      const txt = (await navigator.clipboard.readText()).trim();
+      if (!txt) {
+        onNotify?.('El portapapeles está vacío.');
+        return;
+      }
+      onQueryChange(txt);
+      recordSearch(txt);
+    } catch {
+      onNotify?.('Permite el acceso al portapapeles o pega manualmente en el buscador.');
+    }
+  };
 
   const renderOriginCatalog = (catalogId: string) => {
     const cat = maps.catalogMap.get(catalogId);
@@ -119,7 +191,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
               Buscador Global de Refacciones
             </h1>
             <p style={{margin: '4px 0 0 0', fontSize: '13px', color: '#CBD5E1'}}>
-              Compara coincidencias de un código entre todos los catálogos con cantidades por combustible, globo, notas, reemplazos y kits.
+              Compara coincidencias por código o descripción (con sinónimos ES/EN), combustible, globo, reemplazos y kits.
             </p>
           </div>
           <button type="button" className="suite-link-btn" onClick={onBrowseCatalogs}>
@@ -147,38 +219,42 @@ export const SearchView: React.FC<SearchViewProps> = ({
             type="search"
             className="search-hero-inp"
             aria-label="Buscar por código o descripción"
-            placeholder="Ej. 39128321, AA102093, válvula..."
+            placeholder="Ej. 39128321, AA102093, balata, empaque..."
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && query.trim().length >= 2) {
+                recordSearch(query);
+              }
+            }}
             autoComplete="off"
             autoCapitalize="characters"
             enterKeyHint="search"
             spellCheck={false}
           />
-          {query && (
-            <button
-              type="button"
-              onClick={() => onQueryChange('')}
-              aria-label="Limpiar búsqueda"
-              style={{
-                position: 'absolute',
-                right: '8px',
-                width: '32px',
-                height: '32px',
-                borderRadius: '50%',
-                border: 0,
-                background: '#DCEBE3',
-                color: '#0A2E20',
-                fontWeight: 800,
-                fontSize: '14px',
-                cursor: 'pointer',
-                display: 'grid',
-                placeItems: 'center',
-              }}
-            >
-              ×
-            </button>
-          )}
+          <div className="search-hero-end-actions">
+            {!query && (
+              <button
+                type="button"
+                className="search-paste-btn"
+                onClick={() => void handlePasteFromClipboard()}
+                aria-label="Pegar código desde portapapeles"
+                title="Pegar código"
+              >
+                Pegar
+              </button>
+            )}
+            {query && (
+              <button
+                type="button"
+                onClick={() => onQueryChange('')}
+                aria-label="Limpiar búsqueda"
+                className="search-clear-btn"
+              >
+                ×
+              </button>
+            )}
+          </div>
         </div>
       </section>
 
@@ -255,7 +331,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
         </div>
       </div>
 
-      {/* Estado inicial (Resumen + ejemplos) */}
+      {/* Estado inicial (Resumen + recientes + ejemplos) */}
       {!hasFilters && (
         <>
           <div className="kpi-grid" style={{marginBottom: '12px'}}>
@@ -281,21 +357,55 @@ export const SearchView: React.FC<SearchViewProps> = ({
             </div>
           </div>
 
+          {recentSearches.length > 0 && (
+            <div className="card green" style={{padding: '12px 14px'}}>
+              <div className="sec-head" style={{marginBottom: '8px'}}>
+                <h2 className="sec-title">Búsquedas recientes</h2>
+                <button
+                  type="button"
+                  className="btn btn-sec btn-sm"
+                  style={{minHeight: '30px', padding: '2px 9px', fontSize: '11.5px'}}
+                  onClick={() => {
+                    clearRecentSearches();
+                    setRecentSearches([]);
+                  }}
+                >
+                  Limpiar
+                </button>
+              </div>
+              <div style={{display: 'flex', flexWrap: 'wrap', gap: '7px'}}>
+                {recentSearches.map((term) => (
+                  <button
+                    key={term}
+                    type="button"
+                    className="chip"
+                    onClick={() => onQueryChange(term)}
+                  >
+                    {term}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="card cyan">
             <div className="sec-head" style={{marginBottom: '8px'}}>
-              <h2 className="sec-title">Consultas rápidas de prueba</h2>
+              <h2 className="sec-title">Consultas rápidas</h2>
               <span className="badge b-cyan">Índice offline listo</span>
             </div>
             <p style={{margin: '0 0 10px 0', fontSize: '13px', color: 'var(--muted)'}}>
-              Toca cualquiera de estas búsquedas para comparar compatibilidades entre catálogos, etiquetas GLP en rojo, reemplazos de Amendment Sheet y kits.
+              Toca cualquiera de estas búsquedas para ver compatibilidades entre catálogos, etiquetas GLP en rojo, reemplazos, kits o búsqueda con sinónimos mecánicos.
             </p>
             <div style={{display: 'flex', flexWrap: 'wrap', gap: '8px'}}>
-              {QUICK_EXAMPLES.map((ex) => (
+              {quickExamples.map((ex) => (
                 <button
                   key={ex.code}
                   type="button"
                   className="btn btn-sec btn-sm"
-                  onClick={() => onQueryChange(ex.code)}
+                  onClick={() => {
+                    onQueryChange(ex.code);
+                    recordSearch(ex.code);
+                  }}
                 >
                   {ex.label}
                 </button>
@@ -358,6 +468,13 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 const hasOtherSegments =
                   typeof group.totalCatalogCountAllSegments === 'number' &&
                   group.totalCatalogCountAllSegments > group.catalogCount;
+
+                const isExpanded = Boolean(expandedGroups[group.code]);
+                const hiddenCount = Math.max(0, group.occurrences.length - INITIAL_OCCURRENCES_VISIBLE);
+                const visibleOccurrences =
+                  isExpanded || hiddenCount === 0
+                    ? group.occurrences
+                    : group.occurrences.slice(0, INITIAL_OCCURRENCES_VISIBLE);
 
                 return (
                   <article key={group.code} className={`card ${accentClass}`}>
@@ -430,7 +547,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
                                 type="button"
                                 className="btn btn-sec btn-sm mono"
                                 style={{minHeight: '28px', padding: '2px 8px'}}
-                                onClick={() => onSelectQueryCode(r.newCode)}
+                                onClick={() => {
+                                  recordSearch(r.newCode);
+                                  onSelectQueryCode(r.newCode);
+                                }}
                               >
                                 {r.newCode}
                               </button>
@@ -453,7 +573,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
                                 type="button"
                                 className="btn btn-sec btn-sm mono"
                                 style={{minHeight: '28px', padding: '2px 8px'}}
-                                onClick={() => onSelectQueryCode(r.oldCode)}
+                                onClick={() => {
+                                  recordSearch(r.oldCode);
+                                  onSelectQueryCode(r.oldCode);
+                                }}
                               >
                                 {r.oldCode}
                               </button>
@@ -484,7 +607,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
                               <button
                                 type="button"
                                 className="mono"
-                                onClick={() => onSelectQueryCode(k.kitCode)}
+                                onClick={() => {
+                                  recordSearch(k.kitCode);
+                                  onSelectQueryCode(k.kitCode);
+                                }}
                                 style={{background: 'transparent', border: 0, padding: 0, fontWeight: 800, color: 'var(--primary)', cursor: 'pointer', textDecoration: 'underline'}}
                               >
                                 {k.kitCode}
@@ -528,7 +654,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                               </tr>
                             </thead>
                             <tbody>
-                              {group.occurrences.map((occ, idx) => {
+                              {visibleOccurrences.map((occ, idx) => {
                                 const sm = SEGMENT_META[occ.catalog.segment];
                                 const metaLine = [occ.catalog.brand, occ.catalog.revision]
                                   .filter(Boolean)
@@ -575,14 +701,20 @@ export const SearchView: React.FC<SearchViewProps> = ({
                                         <button
                                           type="button"
                                           className="btn btn-pri btn-sm"
-                                          onClick={() => onOpenOccurrence(occ, group)}
+                                          onClick={() => {
+                                            if (query.trim()) recordSearch(query);
+                                            onOpenOccurrence(occ, group);
+                                          }}
                                         >
                                           Ver lámina
                                         </button>
                                         <button
                                           type="button"
                                           className="btn btn-sec btn-sm"
-                                          onClick={() => onExportOccurrence(occ, group)}
+                                          onClick={() => {
+                                            if (query.trim()) recordSearch(query);
+                                            onExportOccurrence(occ, group);
+                                          }}
                                         >
                                           Ficha HD
                                         </button>
@@ -596,7 +728,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                         </div>
 
                         <div className="cmp-mobile-only" style={{marginTop: '10px'}}>
-                          {group.occurrences.map((occ, idx) => {
+                          {visibleOccurrences.map((occ, idx) => {
                             const sm = SEGMENT_META[occ.catalog.segment];
                             const isLpg = Boolean(occ.entry.lpgOnly);
                             const qtyParts = [
@@ -633,7 +765,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
                                     type="button"
                                     className="btn btn-pri btn-sm"
                                     style={{flex: 1}}
-                                    onClick={() => onOpenOccurrence(occ, group)}
+                                    onClick={() => {
+                                      if (query.trim()) recordSearch(query);
+                                      onOpenOccurrence(occ, group);
+                                    }}
                                   >
                                     Ver lámina
                                   </button>
@@ -641,7 +776,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
                                     type="button"
                                     className="btn btn-sec btn-sm"
                                     style={{flex: 1}}
-                                    onClick={() => onExportOccurrence(occ, group)}
+                                    onClick={() => {
+                                      if (query.trim()) recordSearch(query);
+                                      onExportOccurrence(occ, group);
+                                    }}
                                   >
                                     Ficha HD
                                   </button>
@@ -650,6 +788,24 @@ export const SearchView: React.FC<SearchViewProps> = ({
                             );
                           })}
                         </div>
+
+                        {hiddenCount > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-sec btn-sm"
+                            style={{width: '100%', marginTop: '8px'}}
+                            onClick={() =>
+                              setExpandedGroups((prev) => ({
+                                ...prev,
+                                [group.code]: !prev[group.code],
+                              }))
+                            }
+                          >
+                            {isExpanded
+                              ? 'Mostrar menos coincidencias'
+                              : `Ver ${hiddenCount} ${hiddenCount === 1 ? 'coincidencia más' : 'coincidencias más'} (${group.occurrences.length} total)`}
+                          </button>
+                        )}
                       </>
                     ) : (
                       <div className="subcard" style={{marginTop: '10px', marginBottom: 0, fontSize: '12px', color: 'var(--muted)'}}>

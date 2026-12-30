@@ -154,6 +154,15 @@ export interface PlatePin {
   color: string;
 }
 
+export interface AdvisorContact {
+  enabled: boolean;
+  name: string;
+  role: string;
+  phone: string;
+  email: string;
+  branch: string;
+}
+
 export interface AppSettings {
   theme: 'light' | 'dark';
   catalogBaseUrl: string;
@@ -161,6 +170,7 @@ export interface AppSettings {
   lruMaxMb: number;
   pinEnabled: boolean;
   pinHash: string;
+  advisor: AdvisorContact;
 }
 
 export const SEGMENT_META: Record<
@@ -185,6 +195,7 @@ export const SEGMENT_META: Record<
 
 export const TONE_HEX = {
   primary: '#15803D',
+  blue: '#0B5ED7',
   green: '#16A34A',
   amber: '#D97706',
   red: '#DC2626',

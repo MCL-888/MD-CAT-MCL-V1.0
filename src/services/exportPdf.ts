@@ -19,12 +19,14 @@ function loadImageDimensions(src: string): Promise<{width: number; height: numbe
 /**
  * Convierte una imagen PNG de alta resolución (Ficha Técnica HD o Lámina marcada)
  * en un documento PDF nítido usando jsPDF con carga diferida.
+ * En móvil (Android APK o PWA compatible con Web Share API) puede abrir el menú nativo.
  */
 export async function exportImageDataUrlAsPdf(
   dataUrl: string,
   sourceFilename: string,
   title: string,
   notify?: (msg: string) => void,
+  options?: {preferNativeShare?: boolean},
 ): Promise<string> {
   const [{jsPDF}, dims] = await Promise.all([
     import('jspdf'),
@@ -71,6 +73,22 @@ export async function exportImageDataUrlAsPdf(
       if (e?.name === 'AbortError' || /cancel/i.test(String(e?.message || ''))) return pdfFilename;
       notify?.('No se pudo compartir el PDF en este dispositivo.');
       return pdfFilename;
+    }
+  }
+
+  // On mobile PWA / iOS Safari, try native Web Share API for PDF files when requested
+  if (options?.preferNativeShare) {
+    try {
+      const pdfBlob = pdf.output('blob');
+      const pdfFile = new File([pdfBlob], pdfFilename, {type: 'application/pdf'});
+      const nav = navigator as Navigator & {canShare?: (d: ShareData) => boolean};
+      if (nav.share && (!nav.canShare || nav.canShare({files: [pdfFile]}))) {
+        await nav.share({title, files: [pdfFile]});
+        return pdfFilename;
+      }
+    } catch (e: any) {
+      if (e?.name === 'AbortError' || /cancel/i.test(String(e?.message || ''))) return pdfFilename;
+      // Fall through to standard download
     }
   }
 

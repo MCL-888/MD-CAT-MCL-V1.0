@@ -1,8 +1,9 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import type {CatalogMeta, MasterCatalogIndex, OfflineDownloadState, PlateInfo, SegmentFilter} from '../types/catalog';
 import {SEGMENT_META} from '../types/catalog';
+import {loadFavoriteCatalogIds, saveFavoriteCatalogIds} from '../services/appSettings';
 import {getCachedBlobUrlIfPresent} from '../services/catalogStore';
-import {computeOfflinePercent} from '../services/offlineHelpers';
+import {collectSingleCatalogAssetPaths, computeOfflineCoverage, computeOfflinePercent} from '../services/offlineHelpers';
 import {normalizeText, resolveCatalogAssetUrl} from '../services/searchLogic';
 
 interface CatalogBrowserProps {
@@ -13,8 +14,10 @@ interface CatalogBrowserProps {
   onOpenPlate: (catalog: CatalogMeta, plate: PlateInfo) => void;
   offlineTotal: number;
   offlineCachedCount: number;
+  cachedKeys: Set<string>;
   offlineDownload: OfflineDownloadState;
   onDownloadAllOffline: () => void;
+  onDownloadCatalogOffline: (catalogId: string) => void;
   onCancelOfflineDownload: () => void;
 }
 
@@ -24,31 +27,26 @@ const SEG_OPTIONS: {id: SegmentFilter; label: string}[] = [
   {id: '4R', label: '4R'},
 ];
 
-const GRAPHIC_FALLBACK_CATALOG_IDS = new Set([
-  're_175_4s_petrol_cng_lpg_2010',
-  'qute_lhd_mexico_00bf182d',
-  're_4s_petrol_00aastzz_motodrive',
-  'maxima_z_petrol_00ays1zz',
-]);
-
 const CatalogCoverCard: React.FC<{
   catalog: CatalogMeta;
   catalogBaseUrl: string;
   offlineCachedCount: number;
+  isFavorite: boolean;
+  isCatalogOffline: boolean;
+  onToggleFavorite: (e: React.MouseEvent) => void;
   onOpen: () => void;
-}> = React.memo(({catalog, catalogBaseUrl, offlineCachedCount, onOpen}) => {
-  const forceGraphicFallback = GRAPHIC_FALLBACK_CATALOG_IDS.has(catalog.id);
+}> = React.memo(({catalog, catalogBaseUrl, offlineCachedCount, isFavorite, isCatalogOffline, onToggleFavorite, onOpen}) => {
   const [imgFailed, setImgFailed] = useState(false);
   const [cachedSrc, setCachedSrc] = useState<string>('');
-  const [checkedCache, setCheckedCache] = useState<boolean>(forceGraphicFallback || !catalog.coverPath);
+  const [checkedCache, setCheckedCache] = useState<boolean>(!catalog.coverPath);
   const sm = SEGMENT_META[catalog.segment];
-  const hasRealCover = !forceGraphicFallback && Boolean(catalog.coverPath) && !imgFailed;
+  const hasRealCover = Boolean(catalog.coverPath) && !imgFailed;
   const networkCoverUrl = hasRealCover && catalog.coverPath
     ? resolveCatalogAssetUrl(catalogBaseUrl, catalog.coverPath)
     : '';
 
   useEffect(() => {
-    if (forceGraphicFallback || !catalog.coverPath) {
+    if (!catalog.coverPath) {
       setCheckedCache(true);
       return;
     }
@@ -79,60 +77,78 @@ const CatalogCoverCard: React.FC<{
   ].filter(Boolean);
 
   return (
-    <button
-      type="button"
-      className="cover-card"
-      onClick={onOpen}
-      aria-label={`Abrir láminas de ${catalog.name}`}
-    >
-      <div className="cover-frame">
-        {hasRealCover ? (
-          coverUrl ? (
-            <img
-              src={coverUrl}
-              alt={`Portada de ${catalog.name}`}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
-            />
-          ) : (
-            <div className="skeleton" style={{width: '100%', height: '100%'}} aria-hidden="true" />
-          )
-        ) : (
-          <div
-            className={`cover-fallback cover-fallback-${catalog.segment.toLowerCase()}`}
-            aria-hidden="true"
-          >
-            <div className="cover-fallback-top">
-              <span className="cover-fallback-seg">{sm.label}</span>
-              {catalog.brand && (
-                <span className="cover-fallback-brand">{catalog.brand}</span>
-              )}
-            </div>
-            <div className="cover-fallback-title head-font">{catalog.name}</div>
-            <div className="cover-fallback-sub">
-              {catalog.plateCount} láminas · {catalog.partCount.toLocaleString('es-MX')} piezas
-            </div>
-          </div>
-        )}
-      </div>
+    <div className="cover-card-wrap">
+      <button
+        type="button"
+        className={`cover-fav-btn${isFavorite ? ' is-fav' : ''}`}
+        aria-label={isFavorite ? `Quitar ${catalog.name} de favoritos` : `Marcar ${catalog.name} como favorito`}
+        title={isFavorite ? 'Quitar de favoritos' : 'Agregar a favoritos'}
+        onClick={onToggleFavorite}
+      >
+        {isFavorite ? '★' : '☆'}
+      </button>
 
-      <div className="cover-body">
-        <div className="cover-meta" style={{color: sm.hex}}>
-          <span className="cover-seg-label">{sm.label}</span>
-          <span className="cover-meta-rest">
-            {metaParts.slice(1).join(' · ') || sm.fullLabel}
-          </span>
+      {isCatalogOffline && (
+        <span className="cover-offline-pill" title="Todas las láminas de este catálogo están disponibles sin señal">
+          Offline ✓
+        </span>
+      )}
+
+      <button
+        type="button"
+        className="cover-card"
+        onClick={onOpen}
+        aria-label={`Abrir láminas de ${catalog.name}`}
+      >
+        <div className="cover-frame">
+          {hasRealCover ? (
+            coverUrl ? (
+              <img
+                src={coverUrl}
+                alt={`Portada de ${catalog.name}`}
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+              />
+            ) : (
+              <div className="skeleton" style={{width: '100%', height: '100%'}} aria-hidden="true" />
+            )
+          ) : (
+            <div
+              className={`cover-fallback cover-fallback-${catalog.segment.toLowerCase()}`}
+              aria-hidden="true"
+            >
+              <div className="cover-fallback-top">
+                <span className="cover-fallback-seg">{sm.label}</span>
+                {catalog.brand && (
+                  <span className="cover-fallback-brand">{catalog.brand}</span>
+                )}
+              </div>
+              <div className="cover-fallback-title head-font">{catalog.name}</div>
+              <div className="cover-fallback-sub">
+                {catalog.plateCount} láminas · {catalog.partCount.toLocaleString('es-MX')} piezas
+              </div>
+            </div>
+          )}
         </div>
-        <div className="cover-title head-font">{catalog.name}</div>
-        <div className="cover-stats tabular-nums">
-          <span>{catalog.plateCount} láminas</span>
-          <span aria-hidden="true">·</span>
-          <span>{catalog.partCount.toLocaleString('es-MX')} piezas</span>
+
+        <div className="cover-body">
+          <div className="cover-meta" style={{color: sm.hex}}>
+            <span className="cover-seg-label">{sm.label}</span>
+            <span className="cover-meta-rest">
+              {metaParts.slice(1).join(' · ') || sm.fullLabel}
+            </span>
+          </div>
+          <div className="cover-title head-font">{catalog.name}</div>
+          <div className="cover-stats tabular-nums">
+            <span>{catalog.plateCount} láminas</span>
+            <span aria-hidden="true">·</span>
+            <span>{catalog.partCount.toLocaleString('es-MX')} piezas</span>
+          </div>
         </div>
-      </div>
-    </button>
+      </button>
+    </div>
   );
 });
 
@@ -183,24 +199,59 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
   onOpenPlate,
   offlineTotal,
   offlineCachedCount,
+  cachedKeys,
   offlineDownload,
   onDownloadAllOffline,
+  onDownloadCatalogOffline,
   onCancelOfflineDownload,
 }) => {
   const [segment, setSegment] = useState<SegmentFilter>('ALL');
   const [catalogSearch, setCatalogSearch] = useState<string>('');
+  const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => loadFavoriteCatalogIds());
   const [plateSearch, setPlateSearch] = useState<string>('');
   const [onlyLpgPlates, setOnlyLpgPlates] = useState<boolean>(false);
 
+  const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+
+  const toggleFavorite = (catalogId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setFavoriteIds((prev) => {
+      const next = prev.includes(catalogId)
+        ? prev.filter((id) => id !== catalogId)
+        : [...prev, catalogId];
+      saveFavoriteCatalogIds(next);
+      return next;
+    });
+  };
+
+  // Precompute offline status per catalog
+  const catalogOfflineStatus = useMemo(() => {
+    const map = new Map<string, {cached: number; total: number}>();
+    for (const cat of index.catalogs) {
+      const paths = collectSingleCatalogAssetPaths(index, cat.id);
+      const cov = computeOfflineCoverage(paths, catalogBaseUrl, cachedKeys);
+      map.set(cat.id, {cached: cov.cached, total: cov.total});
+    }
+    return map;
+  }, [index, catalogBaseUrl, cachedKeys]);
+
   const visibleCatalogs = useMemo(() => {
     const tokens = normalizeText(catalogSearch).split(/\s+/).filter(Boolean);
-    return index.catalogs.filter((c) => {
+    const filtered = index.catalogs.filter((c) => {
       if (segment !== 'ALL' && c.segment !== segment) return false;
+      if (onlyFavorites && !favoriteSet.has(c.id)) return false;
       if (!tokens.length) return true;
       const hay = normalizeText(`${c.name} ${c.brand || ''} ${c.revision || ''} ${c.segment}`);
       return tokens.every((t) => hay.includes(t));
     });
-  }, [index.catalogs, segment, catalogSearch]);
+    // Sort favorites first while keeping original order inside each group
+    return filtered.sort((a, b) => {
+      const af = favoriteSet.has(a.id) ? 0 : 1;
+      const bf = favoriteSet.has(b.id) ? 0 : 1;
+      return af - bf;
+    });
+  }, [index.catalogs, segment, catalogSearch, onlyFavorites, favoriteSet]);
 
   const activeCatalog = useMemo(
     () =>
@@ -244,6 +295,8 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
   // Dedicated plates view once a catalog is selected
   if (activeCatalog) {
     const sm = SEGMENT_META[activeCatalog.segment];
+    const catCov = catalogOfflineStatus.get(activeCatalog.id) || {cached: 0, total: 0};
+    const isCatFullyOffline = catCov.total > 0 && catCov.cached >= catCov.total;
     const headerMeta = [
       `${sm.label} · ${sm.fullLabel}`,
       activeCatalog.brand,
@@ -257,36 +310,65 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
     return (
       <div className="page-container">
         <div className={`card ${sm.cardClass}`} style={{padding: '12px 14px'}}>
-          <div className="plates-view-head">
-            <button
-              type="button"
-              className="btn btn-sec btn-sm"
-              onClick={handleBackToCatalogs}
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
+          <div className="plates-view-head" style={{justifyContent: 'space-between'}}>
+            <div style={{display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', flex: '1 1 260px', minWidth: 0}}>
+              <button
+                type="button"
+                className="btn btn-sec btn-sm"
+                onClick={handleBackToCatalogs}
               >
-                <path d="M19 12H5" />
-                <path d="m12 19-7-7 7-7" />
-              </svg>
-              Volver a catálogos
-            </button>
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M19 12H5" />
+                  <path d="m12 19-7-7 7-7" />
+                </svg>
+                Volver a catálogos
+              </button>
 
-            <div className="plates-view-info">
-              <h1 className="sec-title" style={{fontSize: '21px'}}>
-                {activeCatalog.name}
-              </h1>
-              <div className="tabular-nums" style={{fontSize: '12.5px', color: 'var(--muted)'}}>
-                {headerMeta}
+              <div className="plates-view-info">
+                <h1 className="sec-title" style={{fontSize: '21px'}}>
+                  {activeCatalog.name}
+                </h1>
+                <div className="tabular-nums" style={{fontSize: '12.5px', color: 'var(--muted)'}}>
+                  {headerMeta}
+                </div>
               </div>
+            </div>
+
+            <div style={{display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap'}}>
+              {offlineDownload.running ? (
+                <>
+                  <span className="badge b-cyan tabular-nums">
+                    {offlineDownload.done}/{offlineDownload.total} ({computeOfflinePercent(offlineDownload.done, offlineDownload.total)}%)
+                  </span>
+                  <button type="button" className="btn btn-sec btn-sm" onClick={onCancelOfflineDownload}>
+                    Cancelar
+                  </button>
+                </>
+              ) : isCatFullyOffline ? (
+                <span className="badge b-ok tabular-nums">
+                  Catálogo offline listo ({catCov.cached})
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-green btn-sm"
+                  onClick={() => onDownloadCatalogOffline(activeCatalog.id)}
+                >
+                  {catCov.cached > 0
+                    ? `Guardar offline (${catCov.cached}/${catCov.total})`
+                    : `Guardar catálogo offline (${catCov.total})`}
+                </button>
+              )}
             </div>
           </div>
 
@@ -379,7 +461,7 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
           <div style={{minWidth: 0, flex: '1 1 240px'}}>
             <h1 className="sec-title">Explorador de Catálogos</h1>
             <div style={{fontSize: '12.5px', color: 'var(--muted)'}}>
-              Selecciona la portada de un catálogo para cargar y explorar sus láminas ilustradas.
+              Selecciona un catálogo para ver sus láminas o guarda los que necesites sin señal.
             </div>
           </div>
 
@@ -435,27 +517,39 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
         )}
 
         <div className="catalog-filter-row">
-          <div className="seg-tabs" role="tablist" aria-label="Filtrar catálogos por segmento">
-            {SEG_OPTIONS.map((opt) => (
+          <div style={{display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', flex: '1 1 320px'}}>
+            <div className="seg-tabs" role="tablist" aria-label="Filtrar catálogos por segmento" style={{flex: '1 1 200px'}}>
+              {SEG_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={segment === opt.id}
+                  className={`seg-tab${
+                    segment === opt.id
+                      ? opt.id === '3R'
+                        ? ' active-cyan'
+                        : opt.id === '4R'
+                          ? ' active-green'
+                          : ' active'
+                      : ''
+                  }`}
+                  onClick={() => setSegment(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {favoriteIds.length > 0 && (
               <button
-                key={opt.id}
                 type="button"
-                role="tab"
-                aria-selected={segment === opt.id}
-                className={`seg-tab${
-                  segment === opt.id
-                    ? opt.id === '3R'
-                      ? ' active-cyan'
-                      : opt.id === '4R'
-                        ? ' active-green'
-                        : ' active'
-                    : ''
-                }`}
-                onClick={() => setSegment(opt.id)}
+                className={`chip${onlyFavorites ? ' active' : ''}`}
+                onClick={() => setOnlyFavorites((v) => !v)}
               >
-                {opt.label}
+                ★ Favoritos ({favoriteIds.length})
               </button>
-            ))}
+            )}
           </div>
 
           <div className="catalog-search-box">
@@ -481,20 +575,27 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
             No hay catálogos que coincidan con el filtro
           </div>
           <p style={{margin: 0, fontSize: '13px', color: 'var(--muted)'}}>
-            Cambia el segmento a <strong>Todos</strong>, limpia el texto de búsqueda o importa un nuevo archivo <span className="mono">catalog_index.json</span> desde <strong>Ajustes</strong>.
+            Cambia el segmento a <strong>Todos</strong>, desactiva favoritos o limpia el texto de búsqueda.
           </p>
         </div>
       ) : (
         <section aria-label="Portadas de catálogos" className="cover-grid">
-          {visibleCatalogs.map((cat) => (
-            <CatalogCoverCard
-              key={cat.id}
-              catalog={cat}
-              catalogBaseUrl={catalogBaseUrl}
-              offlineCachedCount={offlineCachedCount}
-              onOpen={() => handleOpenCatalog(cat.id)}
-            />
-          ))}
+          {visibleCatalogs.map((cat) => {
+            const cov = catalogOfflineStatus.get(cat.id);
+            const isCatOffline = Boolean(cov && cov.total > 0 && cov.cached >= cov.total);
+            return (
+              <CatalogCoverCard
+                key={cat.id}
+                catalog={cat}
+                catalogBaseUrl={catalogBaseUrl}
+                offlineCachedCount={offlineCachedCount}
+                isFavorite={favoriteSet.has(cat.id)}
+                isCatalogOffline={isCatOffline}
+                onToggleFavorite={(e) => toggleFavorite(cat.id, e)}
+                onOpen={() => handleOpenCatalog(cat.id)}
+              />
+            );
+          })}
         </section>
       )}
     </div>

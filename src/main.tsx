@@ -7,7 +7,7 @@ const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() {
     window.dispatchEvent(
-      new CustomEvent('mdsuite:pwaUpdateReady', {
+      new CustomEvent('mdcatalogos:pwaUpdateReady', {
         detail: {
           applyUpdate: () => updateSW(true),
         },

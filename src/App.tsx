@@ -1,3 +1,5 @@
+import {App as CapApp} from '@capacitor/app';
+import {Capacitor} from '@capacitor/core';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {HdCardModal} from './components/HdCardModal';
 import {NavShell} from './components/NavShell';
@@ -20,6 +22,8 @@ const SettingsView = lazy(() =>
 );
 import {applyTheme, loadAppSettings, saveAppSettings} from './services/appSettings';
 import {
+  checkForRemoteIndexUpdate,
+  checkStoragePersisted,
   clearDiagramCache,
   fetchAndStoreIndexFromUrl,
   getCachedDiagramKeys,
@@ -28,9 +32,14 @@ import {
   getPlatePins,
   getStoredMasterIndex,
   prefetchAllCatalogAssets,
+  requestPersistentStorage,
   saveMasterIndex,
 } from './services/catalogStore';
-import {collectCatalogAssetPaths, computeOfflineCoverage} from './services/offlineHelpers';
+import {
+  collectCatalogAssetPaths,
+  collectSingleCatalogAssetPaths,
+  computeOfflineCoverage,
+} from './services/offlineHelpers';
 import {renderTechnicalCardPng} from './services/exportCardHd';
 import {
   buildLookupMaps,
@@ -66,9 +75,11 @@ export default function App() {
   const [cacheStats, setCacheStats] = useState<DiagramCacheStats>({
     count: 0,
     bytes: 0,
-    maxBytes: 60 * 1024 * 1024,
+    maxBytes: 120 * 1024 * 1024,
   });
+  const [cachedKeys, setCachedKeys] = useState<Set<string>>(() => new Set());
   const [offlineCachedCount, setOfflineCachedCount] = useState<number>(0);
+  const [storagePersisted, setStoragePersisted] = useState<boolean | null>(null);
   const [offlineDownload, setOfflineDownload] = useState<OfflineDownloadState>({
     running: false,
     done: 0,
@@ -103,6 +114,20 @@ export default function App() {
   const [pwaUpdateFn, setPwaUpdateFn] = useState<(() => void) | null>(null);
   const contentScrollRef = useRef<HTMLElement | null>(null);
 
+  // Ref for Android / Browser back navigation without stale closures
+  const navStateRef = useRef({
+    cardPreviewOpen: false,
+    activeTab: 'buscar' as ActiveTab,
+    selectedCatalogId: '',
+    viewerOrigin: 'catalogos' as 'buscar' | 'catalogos' | 'comparar',
+  });
+  navStateRef.current = {
+    cardPreviewOpen: Boolean(cardPreview),
+    activeTab,
+    selectedCatalogId,
+    viewerOrigin,
+  };
+
   useEffect(() => {
     const onUpdateReady = (ev: Event) => {
       const detail = (ev as CustomEvent<{applyUpdate?: () => void}>).detail;
@@ -110,9 +135,77 @@ export default function App() {
         setPwaUpdateFn(() => detail.applyUpdate!);
       }
     };
-    window.addEventListener('mdsuite:pwaUpdateReady', onUpdateReady);
-    return () => window.removeEventListener('mdsuite:pwaUpdateReady', onUpdateReady);
+    window.addEventListener('mdcatalogos:pwaUpdateReady', onUpdateReady);
+    return () => window.removeEventListener('mdcatalogos:pwaUpdateReady', onUpdateReady);
   }, []);
+
+  // Check persistent storage status once on mount
+  useEffect(() => {
+    void checkStoragePersisted().then((val) => setStoragePersisted(val));
+  }, []);
+
+  // Handle back navigation hierarchy for Capacitor Android hardware back button and PWA history
+  const handleBackNavigation = useCallback((): boolean => {
+    const st = navStateRef.current;
+    if (st.cardPreviewOpen) {
+      setCardPreview(null);
+      return true;
+    }
+    if (st.activeTab === 'visor') {
+      if (st.viewerOrigin === 'buscar') {
+        setActiveTab('buscar');
+      } else if (st.viewerOrigin === 'comparar') {
+        setActiveTab('comparar');
+      } else {
+        setActiveTab('catalogos');
+      }
+      return true;
+    }
+    if (st.activeTab === 'catalogos' && st.selectedCatalogId) {
+      setSelectedCatalogId('');
+      return true;
+    }
+    if (st.activeTab !== 'buscar') {
+      setActiveTab('buscar');
+      return true;
+    }
+    return false;
+  }, []);
+
+  useEffect(() => {
+    if (Capacitor.isNativePlatform()) {
+      let handle: {remove: () => Promise<void>} | null = null;
+      void CapApp.addListener('backButton', () => {
+        const handled = handleBackNavigation();
+        if (!handled) {
+          void CapApp.exitApp();
+        }
+      }).then((h) => {
+        handle = h;
+      });
+      return () => {
+        void handle?.remove();
+      };
+    }
+
+    // In mobile PWA / browser, keep one history sentinel while navigated deep so gesture Back works naturally
+    const onPopState = () => {
+      const handled = handleBackNavigation();
+      if (handled) {
+        window.history.pushState({mdCatNav: true}, '');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [handleBackNavigation]);
+
+  useEffect(() => {
+    if (Capacitor.isNativePlatform()) return;
+    const isDeep = Boolean(cardPreview) || activeTab !== 'buscar' || Boolean(selectedCatalogId);
+    if (isDeep && !window.history.state?.mdCatNav) {
+      window.history.pushState({mdCatNav: true}, '');
+    }
+  }, [cardPreview, activeTab, selectedCatalogId]);
 
   // Reset scroll container when changing primary tabs, catalog, or active plate
   useEffect(() => {
@@ -127,7 +220,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(''), 3200);
+    const t = window.setTimeout(() => setToast(''), 3400);
     return () => window.clearTimeout(t);
   }, [toast]);
 
@@ -148,12 +241,14 @@ export default function App() {
 
   useEffect(() => {
     if (!index) {
+      setCachedKeys(new Set());
       setOfflineCachedCount(0);
       return;
     }
     let cancelled = false;
     void getCachedDiagramKeys().then((keys) => {
       if (cancelled) return;
+      setCachedKeys(keys);
       const cov = computeOfflineCoverage(offlineAssetPaths, settings.catalogBaseUrl, keys);
       setOfflineCachedCount(cov.cached);
     });
@@ -162,7 +257,7 @@ export default function App() {
     };
   }, [index, offlineAssetPaths, settings.catalogBaseUrl, cacheStats.count]);
 
-  // Load index from IndexedDB first; if empty, fetch from VITE_CATALOG_BASE_URL
+  // Load index from IndexedDB first for instant offline startup, then check for remote updates in background
   useEffect(() => {
     let cancelled = false;
     async function bootstrap() {
@@ -176,6 +271,15 @@ export default function App() {
             setLoadingIndex(false);
           }
           void refreshCacheStats(settings.lruMaxMb);
+          // Background silent check for newer catalog_index.json when online
+          void checkForRemoteIndexUpdate(settings.catalogBaseUrl, stored).then((updated) => {
+            if (!cancelled && updated) {
+              setIndex(updated);
+              notify(
+                `Catálogos actualizados automáticamente (${updated.catalogs.length} catálogos · ${updated.parts.length.toLocaleString('es-MX')} piezas)`,
+              );
+            }
+          });
           return;
         }
         const fetched = await fetchAndStoreIndexFromUrl(settings.catalogBaseUrl);
@@ -269,6 +373,7 @@ export default function App() {
   const handleClearDiagramCache = useCallback(async () => {
     offlineAbortRef.current?.abort();
     await clearDiagramCache();
+    setCachedKeys(new Set());
     setOfflineCachedCount(0);
     setOfflineDownload({
       running: false,
@@ -282,70 +387,99 @@ export default function App() {
     notify('Caché de diagramas WebP limpiada. El índice se conserva intacto.');
   }, [refreshCacheStats, settings.lruMaxMb, offlineAssetPaths.length, notify]);
 
-  const handleDownloadAllOffline = useCallback(async () => {
-    if (!index || offlineDownload.running) return;
-    const total = offlineAssetPaths.length;
-    if (total === 0) {
-      notify('No hay láminas ni portadas para descargar.');
-      return;
-    }
-
-    // Ensure LRU cap won't evict the full offline bundle later
-    if (settings.lruMaxMb < 30) {
-      setSettings((prev) => ({...prev, lruMaxMb: 30}));
-    }
-
-    const controller = new AbortController();
-    offlineAbortRef.current = controller;
-    setOfflineDownload({
-      running: true,
-      done: offlineCachedCount,
-      total,
-      skipped: offlineCachedCount,
-      failed: 0,
-      bytesDownloaded: 0,
-    });
-
-    try {
-      await saveMasterIndex(index);
-      const res = await prefetchAllCatalogAssets(settings.catalogBaseUrl, offlineAssetPaths, {
-        signal: controller.signal,
-        concurrency: 6,
-        onProgress: (p) => {
-          setOfflineDownload({
-            running: true,
-            done: p.done,
-            total: p.total,
-            skipped: p.skipped,
-            failed: p.failed,
-            bytesDownloaded: p.bytesDownloaded,
-          });
-        },
-      });
-      await refreshCacheStats(Math.max(settings.lruMaxMb, 30));
-      setOfflineDownload({
-        running: false,
-        done: res.done,
-        total: res.total,
-        skipped: res.skipped,
-        failed: res.failed,
-        bytesDownloaded: res.bytesDownloaded,
-        cancelled: res.cancelled,
-      });
-      if (res.cancelled) {
-        notify(`Descarga cancelada (${res.done}/${res.total} guardadas).`);
-      } else if (res.failed > 0) {
-        notify(`Offline parcial: ${res.total - res.failed}/${res.total} guardadas (${res.failed} fallaron).`);
-      } else {
-        notify(`¡Listo! Los ${index.catalogs.length} catálogos (${res.total} imágenes) están disponibles sin internet.`);
+  const runOfflinePrefetch = useCallback(
+    async (assetPaths: string[], label: string) => {
+      if (!index || offlineDownload.running) return;
+      const total = assetPaths.length;
+      if (total === 0) {
+        notify('No hay láminas ni portadas para descargar.');
+        return;
       }
-    } catch (err: any) {
-      setOfflineDownload((prev) => ({...prev, running: false}));
-      notify(`No se pudo completar la descarga offline: ${err?.message || 'revisa tu conexión'}`);
-    } finally {
-      offlineAbortRef.current = null;
-    }
-  }, [index, offlineDownload.running, offlineAssetPaths, offlineCachedCount, settings.lruMaxMb, settings.catalogBaseUrl, refreshCacheStats, notify]);
+
+      // Request persistent storage so the OS won't evict offline catalogs
+      const persisted = await requestPersistentStorage();
+      if (persisted !== null) setStoragePersisted(persisted);
+
+      // Ensure LRU cap is large enough so downloaded images are not evicted immediately
+      const estimatedNeededMb = Math.min(1000, Math.ceil((total * 38) / 1024) + 30);
+      const effectiveMaxMb = Math.max(settings.lruMaxMb, estimatedNeededMb);
+      if (effectiveMaxMb > settings.lruMaxMb) {
+        setSettings((prev) => ({...prev, lruMaxMb: effectiveMaxMb}));
+      }
+
+      const controller = new AbortController();
+      offlineAbortRef.current = controller;
+      setOfflineDownload({
+        running: true,
+        done: 0,
+        total,
+        skipped: 0,
+        failed: 0,
+        bytesDownloaded: 0,
+      });
+
+      try {
+        await saveMasterIndex(index);
+        const res = await prefetchAllCatalogAssets(settings.catalogBaseUrl, assetPaths, {
+          signal: controller.signal,
+          concurrency: 6,
+          onProgress: (p) => {
+            setOfflineDownload({
+              running: true,
+              done: p.done,
+              total: p.total,
+              skipped: p.skipped,
+              failed: p.failed,
+              bytesDownloaded: p.bytesDownloaded,
+            });
+          },
+        });
+        await refreshCacheStats(effectiveMaxMb);
+        const keys = await getCachedDiagramKeys();
+        setCachedKeys(keys);
+        const cov = computeOfflineCoverage(offlineAssetPaths, settings.catalogBaseUrl, keys);
+        setOfflineCachedCount(cov.cached);
+
+        setOfflineDownload({
+          running: false,
+          done: res.done,
+          total: res.total,
+          skipped: res.skipped,
+          failed: res.failed,
+          bytesDownloaded: res.bytesDownloaded,
+          cancelled: res.cancelled,
+        });
+        if (res.cancelled) {
+          notify(`Descarga cancelada (${res.done}/${res.total} guardadas).`);
+        } else if (res.failed > 0) {
+          notify(`Offline parcial en ${label}: ${res.total - res.failed}/${res.total} guardadas (${res.failed} fallaron).`);
+        } else {
+          notify(`¡Listo! ${label} (${res.total} imágenes) disponible sin señal.`);
+        }
+      } catch (err: any) {
+        setOfflineDownload((prev) => ({...prev, running: false}));
+        notify(`No se pudo completar la descarga offline: ${err?.message || 'revisa tu conexión'}`);
+      } finally {
+        offlineAbortRef.current = null;
+      }
+    },
+    [index, offlineDownload.running, offlineAssetPaths, settings.lruMaxMb, settings.catalogBaseUrl, refreshCacheStats, notify],
+  );
+
+  const handleDownloadAllOffline = useCallback(async () => {
+    if (!index) return;
+    await runOfflinePrefetch(offlineAssetPaths, `Los ${index.catalogs.length} catálogos`);
+  }, [index, offlineAssetPaths, runOfflinePrefetch]);
+
+  const handleDownloadCatalogOffline = useCallback(
+    async (catalogId: string) => {
+      if (!index) return;
+      const cat = index.catalogs.find((c) => c.id === catalogId);
+      const paths = collectSingleCatalogAssetPaths(index, catalogId);
+      await runOfflinePrefetch(paths, cat ? cat.name : 'Catálogo');
+    },
+    [index, runOfflinePrefetch],
+  );
 
   const handleCancelOfflineDownload = useCallback(() => {
     offlineAbortRef.current?.abort();
@@ -410,6 +544,7 @@ export default function App() {
           group,
           diagramUrl: diagUrl,
           pins: platePins,
+          advisor: settings.advisor,
         });
         setCardPreview({dataUrl: result.dataUrl, filename: result.filename, partCode: entry.code});
       } catch (err: any) {
@@ -418,7 +553,7 @@ export default function App() {
         setExporting(false);
       }
     },
-    [exporting, settings.catalogBaseUrl, settings.lruMaxMb, refreshCacheStats, notify],
+    [exporting, settings.catalogBaseUrl, settings.lruMaxMb, settings.advisor, refreshCacheStats, notify],
   );
 
   // PIN Lock Gate (optional)
@@ -426,7 +561,12 @@ export default function App() {
     return (
       <PinLockGate
         expectedHash={settings.pinHash}
-        onUnlock={() => setUnlocked(true)}
+        onUnlock={(upgradedHash) => {
+          if (upgradedHash) {
+            handleUpdateSettings({pinHash: upgradedHash});
+          }
+          setUnlocked(true);
+        }}
         theme={settings.theme}
         onToggleTheme={() => handleUpdateSettings({theme: settings.theme === 'dark' ? 'light' : 'dark'})}
       />
@@ -537,8 +677,10 @@ export default function App() {
                     onOpenPlate={handleOpenPlate}
                     offlineTotal={offlineAssetPaths.length}
                     offlineCachedCount={offlineCachedCount}
+                    cachedKeys={cachedKeys}
                     offlineDownload={offlineDownload}
                     onDownloadAllOffline={() => void handleDownloadAllOffline()}
+                    onDownloadCatalogOffline={(catId) => void handleDownloadCatalogOffline(catId)}
                     onCancelOfflineDownload={handleCancelOfflineDownload}
                   />
                 </Suspense>
@@ -588,6 +730,7 @@ export default function App() {
                     activeGroup={activeGroup}
                     catalogBaseUrl={settings.catalogBaseUrl}
                     lruMaxMb={settings.lruMaxMb}
+                    advisor={settings.advisor}
                     onSelectPlate={(pl) => {
                       setActivePlateId(pl.id);
                       setHighlightCode('');
@@ -642,6 +785,7 @@ export default function App() {
                     offlineTotal={offlineAssetPaths.length}
                     offlineCachedCount={offlineCachedCount}
                     offlineDownload={offlineDownload}
+                    storagePersisted={storagePersisted}
                     onDownloadAllOffline={() => void handleDownloadAllOffline()}
                     onCancelOfflineDownload={handleCancelOfflineDownload}
                     onUpdateSettings={handleUpdateSettings}

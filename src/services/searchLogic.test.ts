@@ -8,6 +8,7 @@ import {
   parseCodeFromQueryString,
   resolveCatalogAssetUrl,
   resolveIndexUrl,
+  sanitizeRelativeAssetPath,
   searchCatalogIndex,
   stripLeadingZeros,
   validateMasterIndex,
@@ -313,4 +314,22 @@ test('searchCatalogIndex unifies leading-zero variants across catalogs and repor
   assert.equal(only4R.groups[0].catalogCount, 1);
   assert.equal(only4R.groups[0].totalCatalogCountAllSegments, 2);
 });
+
+test('sanitizeRelativeAssetPath blocks traversal and external schemes', () => {
+  assert.equal(sanitizeRelativeAssetPath('plates/re/plate_001.webp'), 'plates/re/plate_001.webp');
+  assert.equal(sanitizeRelativeAssetPath('/covers/torito.webp'), 'covers/torito.webp');
+  assert.equal(sanitizeRelativeAssetPath('../../etc/passwd'), '');
+  assert.equal(sanitizeRelativeAssetPath('https://evil.com/x.png'), '');
+  assert.equal(sanitizeRelativeAssetPath('javascript:alert(1)'), '');
+  assert.equal(sanitizeRelativeAssetPath('data:image/svg+xml,...'), '');
+});
+
+test('searchCatalogIndex supports ES/EN mechanical synonyms', () => {
+  const maps = buildLookupMaps(SAMPLE_INDEX);
+  // "rodamiento" is a synonym for "balero" / "bearing"
+  const bySynonym = searchCatalogIndex(SAMPLE_INDEX, maps, 'rodamiento');
+  assert.equal(bySynonym.totalMatches, 1);
+  assert.equal(bySynonym.groups[0].code, '01100342');
+});
+
 

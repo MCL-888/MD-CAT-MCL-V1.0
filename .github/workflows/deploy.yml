@@ -23,9 +23,11 @@ jobs:
       - name: Configurar Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Instalar dependencias y compilar
+      - name: Instalar dependencias, validar y compilar
         run: |
           bun install
+          bun run lint
+          bun run test
           bun run build
 
       - name: Configurar Pages
