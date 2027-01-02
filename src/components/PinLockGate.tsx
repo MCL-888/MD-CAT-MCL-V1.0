@@ -8,29 +8,36 @@ interface PinLockGateProps {
   onToggleTheme: () => void;
 }
 
-const LOCKOUT_KEY = 'md_catalogos_pin_lockout_v1';
+const LOCKOUT_KEY = 'md_catalogos_pin_lockout_v2';
 const MAX_ATTEMPTS = 5;
-const LOCKOUT_MS = 30_000;
+const LOCKOUT_STEPS_MS = [30_000, 120_000, 300_000];
 
-function readLockoutState(): {attempts: number; lockedUntil: number} {
+interface LockoutState {
+  attempts: number;
+  lockedUntil: number;
+  strikes: number;
+}
+
+function readLockoutState(): LockoutState {
   try {
-    const raw = sessionStorage.getItem(LOCKOUT_KEY);
-    if (!raw) return {attempts: 0, lockedUntil: 0};
-    const parsed = JSON.parse(raw) as {attempts?: number; lockedUntil?: number};
+    const raw = localStorage.getItem(LOCKOUT_KEY);
+    if (!raw) return {attempts: 0, lockedUntil: 0, strikes: 0};
+    const parsed = JSON.parse(raw) as Partial<LockoutState>;
     return {
-      attempts: typeof parsed.attempts === 'number' ? parsed.attempts : 0,
-      lockedUntil: typeof parsed.lockedUntil === 'number' ? parsed.lockedUntil : 0,
+      attempts: typeof parsed.attempts === 'number' && parsed.attempts >= 0 ? parsed.attempts : 0,
+      lockedUntil: typeof parsed.lockedUntil === 'number' && parsed.lockedUntil >= 0 ? parsed.lockedUntil : 0,
+      strikes: typeof parsed.strikes === 'number' && parsed.strikes >= 0 ? parsed.strikes : 0,
     };
   } catch {
-    return {attempts: 0, lockedUntil: 0};
+    return {attempts: 0, lockedUntil: 0, strikes: 0};
   }
 }
 
-function saveLockoutState(attempts: number, lockedUntil: number): void {
+function saveLockoutState(attempts: number, lockedUntil: number, strikes: number): void {
   try {
-    sessionStorage.setItem(LOCKOUT_KEY, JSON.stringify({attempts, lockedUntil}));
+    localStorage.setItem(LOCKOUT_KEY, JSON.stringify({attempts, lockedUntil, strikes}));
   } catch {
-    // ignore
+    // ignore storage quota errors
   }
 }
 
@@ -43,7 +50,7 @@ export const PinLockGate: React.FC<PinLockGateProps> = ({
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
-  const [lockState, setLockState] = useState(() => readLockoutState());
+  const [lockState, setLockState] = useState<LockoutState>(() => readLockoutState());
   const [nowTs, setNowTs] = useState(() => Date.now());
 
   const remainingSec = Math.max(0, Math.ceil((lockState.lockedUntil - nowTs) / 1000));
@@ -67,8 +74,8 @@ export const PinLockGate: React.FC<PinLockGateProps> = ({
     try {
       const ok = await verifyPin(pin, expectedHash);
       if (ok) {
-        saveLockoutState(0, 0);
-        setLockState({attempts: 0, lockedUntil: 0});
+        saveLockoutState(0, 0, 0);
+        setLockState({attempts: 0, lockedUntil: 0, strikes: 0});
         // Silently upgrade legacy SHA-256 hash to PBKDF2-SHA256 upon valid login
         let upgraded: string | undefined;
         if (isLegacyPinHash(expectedHash)) {
@@ -78,14 +85,18 @@ export const PinLockGate: React.FC<PinLockGateProps> = ({
       } else {
         const nextAttempts = lockState.attempts + 1;
         if (nextAttempts >= MAX_ATTEMPTS) {
-          const until = Date.now() + LOCKOUT_MS;
-          saveLockoutState(0, until);
-          setLockState({attempts: 0, lockedUntil: until});
+          const strikeIdx = Math.min(lockState.strikes, LOCKOUT_STEPS_MS.length - 1);
+          const durationMs = LOCKOUT_STEPS_MS[strikeIdx];
+          const nextStrikes = lockState.strikes + 1;
+          const until = Date.now() + durationMs;
+          saveLockoutState(0, until, nextStrikes);
+          setLockState({attempts: 0, lockedUntil: until, strikes: nextStrikes});
           setNowTs(Date.now());
-          setError('Demasiados intentos fallidos. Espera 30 segundos para intentar de nuevo.');
+          const waitText = durationMs >= 60_000 ? `${Math.round(durationMs / 60_000)} min` : `${Math.round(durationMs / 1000)} s`;
+          setError(`Demasiados intentos fallidos. Espera ${waitText} para intentar de nuevo.`);
         } else {
-          saveLockoutState(nextAttempts, 0);
-          setLockState({attempts: nextAttempts, lockedUntil: 0});
+          saveLockoutState(nextAttempts, 0, lockState.strikes);
+          setLockState({attempts: nextAttempts, lockedUntil: 0, strikes: lockState.strikes});
           const left = MAX_ATTEMPTS - nextAttempts;
           setError(`PIN incorrecto. Te quedan ${left} ${left === 1 ? 'intento' : 'intentos'}.`);
         }
@@ -107,7 +118,7 @@ export const PinLockGate: React.FC<PinLockGateProps> = ({
             <div className="head-font" style={{fontSize: '22px', fontWeight: 800, letterSpacing: '0.4px'}}>
               MD CATÁLOGOS
             </div>
-            <div style={{fontSize: '12.5px', color: '#6EE7B7', fontWeight: 500}}>
+            <div style={{fontSize: '12.5px', color: '#7DD3FC', fontWeight: 500}}>
               Refacciones MD · Acceso protegido
             </div>
           </div>

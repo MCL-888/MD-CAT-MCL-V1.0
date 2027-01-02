@@ -40,6 +40,9 @@ interface SettingsViewProps {
   onImportJsonFile: (file: File, mode: 'merge' | 'replace') => Promise<void>;
   onClearDiagramCache: () => Promise<void>;
   onLockNow: () => void;
+  followUpCount: number;
+  onExportFieldBackup: (share: boolean) => Promise<void>;
+  onImportFieldBackup: (file: File, mode: 'merge' | 'replace') => Promise<void>;
   notify: (msg: string) => void;
 }
 
@@ -60,6 +63,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onImportJsonFile,
   onClearDiagramCache,
   onLockNow,
+  followUpCount,
+  onExportFieldBackup,
+  onImportFieldBackup,
   notify,
 }) => {
   const [baseUrlInput, setBaseUrlInput] = useState(settings.catalogBaseUrl);
@@ -68,6 +74,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [loadingUrl, setLoadingUrl] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [backupImportMode, setBackupImportMode] = useState<'merge' | 'replace'>('merge');
 
   // Advisor contact state
   const [advisorDraft, setAdvisorDraft] = useState<AdvisorContact>(settings.advisor);
@@ -78,6 +85,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [savingPin, setSavingPin] = useState(false);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const backupFileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setLruMbInput(String(settings.lruMaxMb));
@@ -106,12 +114,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       count4R,
       cov2R,
       cov34,
-      est2RMb: Math.max(1, Math.round((cov2R.total * 28) / 1024)),
-      est34Mb: Math.max(1, Math.round((cov34.total * 32) / 1024)),
+      est2RMb: Math.max(1, Math.round((cov2R.total * 24) / 1024)),
+      est34Mb: Math.max(1, Math.round((cov34.total * 27) / 1024)),
     };
   }, [index, settings.catalogBaseUrl, cachedKeys]);
 
-  const estimatedTotalMb = Math.max(1, Math.round((offlineTotal * 30) / 1024));
+  const estimatedTotalMb = Math.max(1, Math.round((offlineTotal * 25) / 1024));
 
   const handleSaveAndReload = async () => {
     const raw = baseUrlInput.trim();
@@ -692,6 +700,74 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               </div>
             )}
+          </div>
+        </section>
+
+        {/* Respaldo y Restauración en Campo */}
+        <section className="card blue">
+          <div className="sec-head">
+            <h2 className="sec-title">Respaldo y Restauración (Campo)</h2>
+            <span className="badge b-info tabular-nums">{followUpCount} {followUpCount === 1 ? 'cliente' : 'clientes'}</span>
+          </div>
+          <p style={{fontSize: '12.5px', color: 'var(--muted)', margin: '0 0 10px 0'}}>
+            Exporta en un solo archivo <strong>.json</strong> tus seguimientos de clientes, datos del asesor, marcas en láminas y favoritos para respaldarlos en Drive/WhatsApp o pasarlos a otro celular. Por seguridad, el PIN local nunca se exporta.
+          </p>
+
+          <div style={{display: 'flex', flexDirection: 'column', gap: '8px'}}>
+            <div className="grid-2" style={{gap: '6px'}}>
+              <button
+                type="button"
+                className="btn btn-pri btn-sm"
+                onClick={() => void onExportFieldBackup(true)}
+              >
+                Compartir respaldo
+              </button>
+              <button
+                type="button"
+                className="btn btn-sec btn-sm"
+                onClick={() => void onExportFieldBackup(false)}
+              >
+                Descargar JSON
+              </button>
+            </div>
+            <div className="grid-2" style={{gap: '6px'}}>
+              <button
+                type="button"
+                className="btn btn-sec btn-sm"
+                onClick={() => {
+                  setBackupImportMode('merge');
+                  backupFileRef.current?.click();
+                }}
+              >
+                + Combinar respaldo
+              </button>
+              <button
+                type="button"
+                className="btn btn-sec btn-sm"
+                onClick={() => {
+                  setBackupImportMode('replace');
+                  backupFileRef.current?.click();
+                }}
+              >
+                Restaurar respaldo
+              </button>
+            </div>
+            <div style={{fontSize: '11px', color: 'var(--muted)'}}>
+              Usa <strong>+ Combinar respaldo</strong> para unir seguimientos de tus compañeros o de otro equipo sin perder los tuyos.
+            </div>
+            <input
+              ref={backupFileRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                void onImportFieldBackup(file, backupImportMode).finally(() => {
+                  e.target.value = '';
+                });
+              }}
+            />
           </div>
         </section>
       </div>

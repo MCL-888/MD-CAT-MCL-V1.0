@@ -1,4 +1,10 @@
-import type {CatalogManifest, DiagramCacheStats, MasterCatalogIndex, PlatePin} from '../types/catalog';
+import type {
+  CatalogManifest,
+  ClientFollowUp,
+  DiagramCacheStats,
+  MasterCatalogIndex,
+  PlatePin,
+} from '../types/catalog';
 import {
   mergeMasterIndexes,
   resolveCatalogAssetUrl,
@@ -9,10 +15,12 @@ import {
 } from './searchLogic';
 
 const DB_NAME = 'md_catalogos_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_INDEX = 'indexStore';
 const STORE_DIAGRAMS = 'diagramCache';
 const STORE_PINS = 'platePins';
+const STORE_FOLLOWUPS = 'clientFollowups';
+const FOLLOWUPS_FALLBACK_KEY = 'md_catalogos_followups_fallback_v1';
 const MASTER_KEY = 'master';
 
 interface CachedDiagramRecord {
@@ -101,6 +109,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_PINS)) {
         db.createObjectStore(STORE_PINS);
+      }
+      if (!db.objectStoreNames.contains(STORE_FOLLOWUPS)) {
+        db.createObjectStore(STORE_FOLLOWUPS, {keyPath: 'id'});
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -565,6 +576,137 @@ export async function savePlatePins(plateId: string, pins: PlatePin[]): Promise<
   }
 }
 
+export async function getAllPlatePins(): Promise<Record<string, PlatePin[]>> {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve) => {
+      const out: Record<string, PlatePin[]> = {};
+      const tx = db.transaction(STORE_PINS, 'readonly');
+      const req = tx.objectStore(STORE_PINS).openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve(out);
+          return;
+        }
+        const key = String(cursor.key);
+        if (Array.isArray(cursor.value) && cursor.value.length > 0) {
+          out[key] = cursor.value as PlatePin[];
+        }
+        cursor.continue();
+      };
+      req.onerror = () => resolve(out);
+    });
+  } catch {
+    return {};
+  }
+}
+
+export async function saveAllPlatePinsMap(
+  pinsByPlate: Record<string, PlatePin[]>,
+  mode: 'merge' | 'replace' = 'merge',
+): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_PINS, 'readwrite');
+    const store = tx.objectStore(STORE_PINS);
+    if (mode === 'replace') {
+      store.clear();
+    }
+    for (const [plateId, pins] of Object.entries(pinsByPlate)) {
+      if (plateId && Array.isArray(pins) && pins.length > 0) {
+        store.put(pins, plateId);
+      }
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function readFollowUpsFallback(): ClientFollowUp[] {
+  try {
+    const raw = localStorage.getItem(FOLLOWUPS_FALLBACK_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ClientFollowUp[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeFollowUpsFallback(list: ClientFollowUp[]): void {
+  try {
+    localStorage.setItem(FOLLOWUPS_FALLBACK_KEY, JSON.stringify(list));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export async function listClientFollowUps(): Promise<ClientFollowUp[]> {
+  try {
+    const db = await openDb();
+    const list = await new Promise<ClientFollowUp[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_FOLLOWUPS, 'readonly');
+      const req = tx.objectStore(STORE_FOLLOWUPS).getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? (req.result as ClientFollowUp[]) : []);
+      req.onerror = () => reject(req.error);
+    });
+    return list.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  } catch {
+    return readFollowUpsFallback().sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  }
+}
+
+export async function saveClientFollowUp(record: ClientFollowUp): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_FOLLOWUPS, 'readwrite');
+      tx.objectStore(STORE_FOLLOWUPS).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    const prev = readFollowUpsFallback().filter((f) => f.id !== record.id);
+    writeFollowUpsFallback([record, ...prev]);
+  }
+}
+
+export async function deleteClientFollowUp(id: string): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_FOLLOWUPS, 'readwrite');
+      tx.objectStore(STORE_FOLLOWUPS).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    writeFollowUpsFallback(readFollowUpsFallback().filter((f) => f.id !== id));
+  }
+}
+
+export async function saveAllClientFollowUps(
+  list: ClientFollowUp[],
+  mode: 'merge' | 'replace' = 'replace',
+): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_FOLLOWUPS, 'readwrite');
+      const store = tx.objectStore(STORE_FOLLOWUPS);
+      if (mode === 'replace') store.clear();
+      for (const item of list) {
+        store.put(item);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    writeFollowUpsFallback(list);
+  }
+}
+
 export async function getCachedDiagramKeys(): Promise<Set<string>> {
   try {
     const db = await openDb();
@@ -622,6 +764,60 @@ export interface PrefetchProgress {
   bytesDownloaded: number;
 }
 
+function getAdaptiveConcurrency(requested?: number): number {
+  const base = requested || 6;
+  try {
+    const conn = (navigator as Navigator & {connection?: {effectiveType?: string; saveData?: boolean}}).connection;
+    if (!conn) return base;
+    if (conn.saveData || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g') {
+      return Math.min(base, 2);
+    }
+    if (conn.effectiveType === '3g') {
+      return Math.min(base, 3);
+    }
+  } catch {
+    // ignore
+  }
+  return base;
+}
+
+async function fetchBlobWithRetry(
+  url: string,
+  signal?: AbortSignal,
+  maxRetries = 2,
+): Promise<Blob | null> {
+  let attempt = 0;
+  while (attempt <= maxRetries) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    try {
+      const res = await fetch(url, {signal});
+      if (res.ok) {
+        return await res.blob();
+      }
+      // Do not retry permanent 404s
+      if (res.status === 404) return null;
+    } catch (err: any) {
+      if (signal?.aborted || err?.name === 'AbortError') throw err;
+    }
+    attempt += 1;
+    if (attempt <= maxRetries) {
+      const delayMs = attempt === 1 ? 450 : 1200;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, delayMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        signal?.addEventListener('abort', onAbort, {once: true});
+      });
+    }
+  }
+  return null;
+}
+
 export async function prefetchAllCatalogAssets(
   baseUrl: string,
   assetPaths: string[],
@@ -631,7 +827,8 @@ export async function prefetchAllCatalogAssets(
     onProgress?: (progress: PrefetchProgress) => void;
   } = {},
 ): Promise<PrefetchProgress & {cancelled: boolean}> {
-  const {signal, concurrency = 6, onProgress} = options;
+  const {signal, onProgress} = options;
+  const concurrency = getAdaptiveConcurrency(options.concurrency);
   const total = assetPaths.length;
   const cachedKeys = await getCachedDiagramKeys();
 
@@ -675,11 +872,10 @@ export async function prefetchAllCatalogAssets(
       }
       const item = missing[cursor++];
       try {
-        const res = await fetch(item.key, {signal});
-        if (!res.ok) {
+        const blob = await fetchBlobWithRetry(item.key, signal, 2);
+        if (!blob) {
           failed += 1;
         } else {
-          const blob = await res.blob();
           const now = Date.now();
           const rec: CachedDiagramRecord = {
             key: item.key,

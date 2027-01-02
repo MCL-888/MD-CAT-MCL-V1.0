@@ -202,8 +202,8 @@ export async function renderTechnicalCardPng(
         {
           label: `CNG: ${isQtyActive(entry.qty.cng) ? entry.qty.cng : '—'}`,
           active: isQtyActive(entry.qty.cng),
-          bg: '#DCFCE7',
-          fg: '#15803D',
+          bg: '#DBEAFE',
+          fg: '#0847A6',
         },
         {
           label: `LPG: ${isQtyActive(entry.qty.lpg) ? entry.qty.lpg : '—'}`,

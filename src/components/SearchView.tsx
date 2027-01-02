@@ -1,31 +1,49 @@
-import React, {useDeferredValue, useMemo, useState} from 'react';
+import React, {useDeferredValue, useEffect, useMemo, useState} from 'react';
 import type {
+  CatalogMeta,
   FuelFilter,
   MasterCatalogIndex,
   PartOccurrence,
   PartSearchGroup,
+  PlateInfo,
   SegmentFilter,
+  VehicleSystemFilter,
 } from '../types/catalog';
 import {SEGMENT_META} from '../types/catalog';
 import {clearRecentSearches, loadRecentSearches, saveRecentSearch} from '../services/appSettings';
-import {formatPartQtyInline, isQtyActive, type PrecomputedMaps, searchCatalogIndex} from '../services/searchLogic';
+import {getCachedBlobUrlIfPresent} from '../services/catalogStore';
+import {
+  formatPartQtyInline,
+  isQtyActive,
+  type PrecomputedMaps,
+  resolveCatalogAssetUrl,
+  searchCatalogIndex,
+  searchMatchingPlates,
+  VEHICLE_SYSTEMS,
+} from '../services/searchLogic';
 import {CopyCodeButton} from './CopyCodeButton';
 
 interface SearchViewProps {
   index: MasterCatalogIndex;
   maps: PrecomputedMaps;
+  catalogBaseUrl: string;
   query: string;
   onQueryChange: (q: string) => void;
   segment: SegmentFilter;
   onSegmentChange: (s: SegmentFilter) => void;
   fuel: FuelFilter;
   onFuelChange: (f: FuelFilter) => void;
+  system: VehicleSystemFilter;
+  onSystemChange: (sys: VehicleSystemFilter) => void;
   onlyReplacements: boolean;
   onToggleReplacements: () => void;
   onlyKits: boolean;
   onToggleKits: () => void;
   onOpenOccurrence: (occ: PartOccurrence, group: PartSearchGroup) => void;
+  onOpenPlate: (catalog: CatalogMeta, plate: PlateInfo) => void;
   onExportOccurrence: (occ: PartOccurrence, group: PartSearchGroup) => void;
+  onAddToFollowUp?: (occ: PartOccurrence) => void;
+  activeFollowUpLabel?: string;
   onBrowseCatalogs: () => void;
   onSelectQueryCode: (code: string) => void;
   onNotify?: (msg: string) => void;
@@ -39,6 +57,25 @@ const SEG_TABS: {id: SegmentFilter; label: string}[] = [
 ];
 
 const INITIAL_OCCURRENCES_VISIBLE = 5;
+
+const PlateSuggestThumb: React.FC<{catalogBaseUrl: string; imagePath: string; alt: string}> = React.memo(
+  ({catalogBaseUrl, imagePath, alt}) => {
+    const [src, setSrc] = useState<string>('');
+    useEffect(() => {
+      let cancelled = false;
+      void getCachedBlobUrlIfPresent(catalogBaseUrl, imagePath).then((url) => {
+        if (!cancelled) {
+          setSrc(url || resolveCatalogAssetUrl(catalogBaseUrl, imagePath));
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [catalogBaseUrl, imagePath]);
+    if (!src) return <div className="skeleton" style={{width: '100%', height: '100%'}} aria-hidden="true" />;
+    return <img src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" />;
+  },
+);
 
 function getCardAccentClass(group: PartSearchGroup): string {
   if (group.fuels.lpgOnly) return 'red';
@@ -54,38 +91,56 @@ function formatQtyCell(val?: string): string {
 export const SearchView: React.FC<SearchViewProps> = ({
   index,
   maps,
+  catalogBaseUrl,
   query,
   onQueryChange,
   segment,
   onSegmentChange,
   fuel,
   onFuelChange,
+  system,
+  onSystemChange,
   onlyReplacements,
   onToggleReplacements,
   onlyKits,
   onToggleKits,
   onOpenOccurrence,
+  onOpenPlate,
   onExportOccurrence,
+  onAddToFollowUp,
+  activeFollowUpLabel,
   onBrowseCatalogs,
   onSelectQueryCode,
   onNotify,
 }) => {
   const deferredQuery = useDeferredValue(query);
-  const hasFilters = Boolean(deferredQuery.trim()) || segment !== 'ALL' || fuel !== 'ALL' || onlyReplacements || onlyKits;
+  const hasFilters =
+    Boolean(deferredQuery.trim()) ||
+    segment !== 'ALL' ||
+    fuel !== 'ALL' ||
+    system !== 'ALL' ||
+    onlyReplacements ||
+    onlyKits;
   const isStale = query !== deferredQuery;
   const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
-  const {groups, totalMatches} = useMemo(() => {
-    if (!hasFilters) return {groups: [], totalMatches: 0};
+  const {groups, totalMatches, matchMode} = useMemo(() => {
+    if (!hasFilters) return {groups: [], totalMatches: 0, matchMode: 'exact' as const};
     return searchCatalogIndex(index, maps, deferredQuery, {
       segment,
       fuel,
+      system,
       onlyWithReplacement: onlyReplacements,
       onlyInKit: onlyKits,
       limit: 60,
     });
-  }, [index, maps, deferredQuery, segment, fuel, onlyReplacements, onlyKits, hasFilters]);
+  }, [index, maps, deferredQuery, segment, fuel, system, onlyReplacements, onlyKits, hasFilters]);
+
+  const matchingPlates = useMemo(() => {
+    if (!hasFilters || onlyReplacements || onlyKits || fuel !== 'ALL') return [];
+    return searchMatchingPlates(maps, deferredQuery, {segment, system, limit: 12});
+  }, [maps, deferredQuery, segment, system, hasFilters, onlyReplacements, onlyKits, fuel]);
 
   // Build quick examples dynamically from the active index
   const quickExamples = useMemo(() => {
@@ -188,7 +243,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
               Buscador Global de Refacciones
             </h1>
             <p style={{margin: '4px 0 0 0', fontSize: '13px', color: '#CBD5E1'}}>
-              Compara coincidencias por código o descripción (con sinónimos ES/EN), combustible, globo, reemplazos y kits.
+              Busca por código, pieza + modelo, jerga de taller o elige un sistema para ubicarla visualmente.
             </p>
           </div>
           <button type="button" className="suite-link-btn" onClick={onBrowseCatalogs}>
@@ -215,8 +270,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
           <input
             type="search"
             className="search-hero-inp"
-            aria-label="Buscar por código o descripción"
-            placeholder="Ej. 39128321, AA102093, balata, empaque..."
+            aria-label="Buscar por código, pieza o modelo"
+            placeholder="Ej. empaque pulsar 200, cloch, balata boxer, 39128321..."
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             onKeyDown={(e) => {
@@ -255,7 +310,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
         </div>
       </section>
 
-      {/* Filtros de Segmento y Combustible / Estado */}
+      {/* Filtros de Segmento, Sistema y Combustible / Estado */}
       <div className="card" style={{padding: '12px 14px'}}>
         <div className="filter-bar-layout">
           <div className="seg-tabs" role="tablist" aria-label="Filtrar por segmento de vehículo">
@@ -325,6 +380,32 @@ export const SearchView: React.FC<SearchViewProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Filtro rápido por Sistema / Zona del vehículo */}
+        <div
+          className="chip-scroll"
+          style={{marginTop: '9px', paddingTop: '9px', borderTop: '1px solid var(--border)', justifyContent: 'flex-start'}}
+          aria-label="Filtrar por sistema del vehículo"
+        >
+          <button
+            type="button"
+            className={`chip${system === 'ALL' ? ' active' : ''}`}
+            onClick={() => onSystemChange('ALL')}
+          >
+            Todos los sistemas
+          </button>
+          {VEHICLE_SYSTEMS.map((sys) => (
+            <button
+              key={sys.id}
+              type="button"
+              className={`chip${system === sys.id ? ' active' : ''}`}
+              onClick={() => onSystemChange(system === sys.id ? 'ALL' : sys.id)}
+              title={sys.description}
+            >
+              {sys.shortLabel}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Estado inicial (Resumen + recientes + ejemplos) */}
@@ -354,7 +435,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
           </div>
 
           {recentSearches.length > 0 && (
-            <div className="card green" style={{padding: '12px 14px'}}>
+            <div className="card blue" style={{padding: '12px 14px'}}>
               <div className="sec-head" style={{marginBottom: '8px'}}>
                 <h2 className="sec-title">Búsquedas recientes</h2>
                 <button
@@ -390,7 +471,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
               <span className="badge b-cyan">Índice offline listo</span>
             </div>
             <p style={{margin: '0 0 10px 0', fontSize: '13px', color: 'var(--muted)'}}>
-              Toca cualquiera de estas búsquedas para ver compatibilidades entre catálogos, etiquetas GLP en rojo, reemplazos, kits o búsqueda con sinónimos mecánicos.
+              Si no conoces el nombre exacto ni el modelo, combina pieza + moto (ej. <strong>empaque pulsar 200</strong>) o elige un <strong>Sistema</strong> arriba para explorar láminas visualmente.
             </p>
             <div style={{display: 'flex', flexWrap: 'wrap', gap: '8px'}}>
               {quickExamples.map((ex) => (
@@ -429,6 +510,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 onQueryChange('');
                 onSegmentChange('ALL');
                 onFuelChange('ALL');
+                onSystemChange('ALL');
                 if (onlyReplacements) onToggleReplacements();
                 if (onlyKits) onToggleKits();
               }}
@@ -437,11 +519,59 @@ export const SearchView: React.FC<SearchViewProps> = ({
             </button>
           </div>
 
+          {matchMode !== 'exact' && groups.length > 0 && (
+            <div className="fuzzy-hint-banner" role="status">
+              <strong>Búsqueda inteligente:</strong> sin coincidencia literal exacta para “{deferredQuery}”. Mostrando{' '}
+              {matchMode === 'fuzzy' ? 'resultados con tolerancia ortográfica' : 'coincidencias parciales más cercanas'}.
+            </div>
+          )}
+
+          {/* Láminas sugeridas para ubicar piezas visualmente */}
+          {matchingPlates.length > 0 && (
+            <section className="card cyan" style={{padding: '10px 12px', marginBottom: '10px'}} aria-label="Láminas sugeridas">
+              <div className="sec-head" style={{marginBottom: '8px'}}>
+                <h2 className="sec-title" style={{fontSize: '14px'}}>
+                  Láminas sugeridas (ubicación visual)
+                </h2>
+                <span className="badge b-cyan tabular-nums">{matchingPlates.length} despieces</span>
+              </div>
+              <div className="plate-suggest-strip">
+                {matchingPlates.map((mp) => (
+                  <button
+                    key={mp.plate.id}
+                    type="button"
+                    className="plate-suggest-card"
+                    onClick={() => {
+                      if (query.trim()) recordSearch(query);
+                      onOpenPlate(mp.catalog, mp.plate);
+                    }}
+                  >
+                    <div className="plate-suggest-thumb">
+                      <PlateSuggestThumb
+                        catalogBaseUrl={catalogBaseUrl}
+                        imagePath={mp.plate.imagePath}
+                        alt={mp.plate.titleEs}
+                      />
+                    </div>
+                    <div className="plate-suggest-meta">
+                      <span className="mono" style={{fontWeight: 800, color: 'var(--primary)'}}>
+                        Lám. {mp.plate.plateNo}
+                      </span>
+                      <span style={{color: 'var(--muted)'}}>{mp.catalog.segment}</span>
+                    </div>
+                    <div className="plate-suggest-title">{mp.plate.titleEs}</div>
+                    <div className="plate-suggest-cat">{mp.catalog.name}</div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
           {groups.length === 0 ? (
             <div className="card amber">
               <div className="sec-title" style={{marginBottom: '4px'}}>No se encontraron refacciones</div>
               <p style={{margin: 0, fontSize: '13px', color: 'var(--muted)'}}>
-                Prueba con menos letras, sin espacios ni guiones, o cambia el filtro de segmento a <strong>Todos</strong>.
+                Prueba buscando por <strong>Sistema</strong> arriba (Motor, Frenos, Suspensión…) o escribe una palabra clave corta como <strong>empaque</strong>, <strong>reten</strong> o <strong>balata</strong>.
               </p>
             </div>
           ) : (
@@ -729,6 +859,19 @@ export const SearchView: React.FC<SearchViewProps> = ({
                                         >
                                           Ficha HD
                                         </button>
+                                        {onAddToFollowUp && (
+                                          <button
+                                            type="button"
+                                            className="btn btn-sec btn-sm"
+                                            title={activeFollowUpLabel ? `Agregar a ${activeFollowUpLabel}` : 'Agregar a seguimiento de cliente'}
+                                            onClick={() => {
+                                              if (query.trim()) recordSearch(query);
+                                              onAddToFollowUp(occ);
+                                            }}
+                                          >
+                                            + Cliente
+                                          </button>
+                                        )}
                                       </div>
                                     </td>
                                   </tr>
@@ -790,6 +933,19 @@ export const SearchView: React.FC<SearchViewProps> = ({
                                   >
                                     Ficha HD
                                   </button>
+                                  {onAddToFollowUp && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-sec btn-sm"
+                                      title={activeFollowUpLabel ? `Agregar a ${activeFollowUpLabel}` : 'Agregar a seguimiento de cliente'}
+                                      onClick={() => {
+                                        if (query.trim()) recordSearch(query);
+                                        onAddToFollowUp(occ);
+                                      }}
+                                    >
+                                      + Cliente
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             );

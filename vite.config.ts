@@ -1,4 +1,3 @@
-import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
@@ -10,7 +9,6 @@ export default defineConfig(() => {
     base: './',
     plugins: [
       react(),
-      tailwindcss(),
       VitePWA({
         registerType: 'prompt',
         includeManifestIcons: false,
@@ -50,9 +48,30 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['assets/aistudio/**', 'catalog-data/**'],
+          globIgnores: [
+            'assets/aistudio/**',
+            'catalog-data/**',
+            'assets/jspdf*.js',
+            'assets/html2canvas*.js',
+            'assets/purify*.js',
+            'assets/index.es-*.js',
+          ],
           navigateFallbackDenylist: [/\/catalog-data\//],
           runtimeCaching: [
+            {
+              urlPattern: /\/assets\/(jspdf|html2canvas|purify|index\.es).*\.js$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'md-lazy-export-chunks',
+                expiration: {
+                  maxEntries: 12,
+                  maxAgeSeconds: 60 * 60 * 24 * 60,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

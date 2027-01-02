@@ -576,14 +576,33 @@ def parse_kit_list_pages(doc: pymupdf.Document, catalog_id: str) -> list[dict]:
                 if "KIT DESCRIPTION" in up or "CONSISTING" in up or "QTY/KIT" in up:
                     continue
 
-                kit_raw = "".join(t for t, rx in zip(toks, rels) if 0.05 <= rx < 0.24)
-                kit_desc = " ".join(t for t, rx in zip(toks, rels) if 0.22 <= rx < 0.50).strip()
-                item_raw = "".join(t for t, rx in zip(toks, rels) if 0.48 <= rx < 0.68)
-                item_desc = " ".join(t for t, rx in zip(toks, rels) if 0.66 <= rx < 0.90).strip()
+                kit_toks = [t for t, rx in zip(toks, rels) if 0.04 <= rx < 0.28]
+                kcode = ""
+                for t in kit_toks:
+                    cand = normalize_code(t)
+                    if len(cand) in (8, 9, 10) and is_valid_part_code(cand) and not cand.isdigit():
+                        kcode = cand
+                        break
+                    if len(cand) == 8 and cand.isdigit():
+                        kcode = cand
+                        break
+                kit_desc = " ".join(
+                    t for t, rx in zip(toks, rels) if 0.20 <= rx < 0.52 and normalize_code(t) != kcode
+                ).strip()
+
+                item_toks = [t for t, rx in zip(toks, rels) if 0.48 <= rx < 0.72]
+                icode = ""
+                for t in item_toks:
+                    cand = normalize_code(t)
+                    if len(cand) in (8, 9, 10) and is_valid_part_code(cand) and not re.match(r"^M\d+X\d+", cand):
+                        icode = cand
+                        break
+                item_desc = " ".join(
+                    t for t, rx in zip(toks, rels) if 0.64 <= rx < 0.90 and normalize_code(t) != icode
+                ).strip()
                 qty_raw = " ".join(t for t, rx in zip(toks, rels) if rx >= 0.89).strip()
 
-                kcode = normalize_code(kit_raw)
-                if kcode and is_valid_part_code(kcode):
+                if kcode:
                     current_kit = kcode
                     if kcode not in kits_map:
                         kits_map[kcode] = {
@@ -595,8 +614,7 @@ def parse_kit_list_pages(doc: pymupdf.Document, catalog_id: str) -> list[dict]:
                     elif kit_desc and not kits_map[kcode]["kitDescription"]:
                         kits_map[kcode]["kitDescription"] = kit_desc
 
-                icode = normalize_code(item_raw)
-                if current_kit and icode and is_valid_part_code(icode):
+                if current_kit and icode:
                     qty_clean = normalize_qty(qty_raw)
                     if qty_clean == "-":
                         qty_clean = "1"

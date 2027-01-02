@@ -6,6 +6,7 @@ interface NavShellProps {
   onSelect: (tab: ActiveTab) => void;
   variant: 'rail' | 'bar';
   hasActivePlate: boolean;
+  openFollowUpsCount?: number;
 }
 
 const NAV_ITEMS: {id: ActiveTab; label: string; icon: React.ReactNode}[] = [
@@ -30,6 +31,28 @@ const NAV_ITEMS: {id: ActiveTab; label: string; icon: React.ReactNode}[] = [
     ),
   },
   {
+    id: 'visor',
+    label: 'Lámina',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="2" />
+        <circle cx="8.5" cy="8.5" r="1.5" />
+        <path d="m21 15-5-5L5 21" />
+      </svg>
+    ),
+  },
+  {
+    id: 'seguimiento',
+    label: 'Clientes',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+        <rect x="9" y="3" width="6" height="4" rx="1" />
+        <path d="m9 14 2 2 4-4" />
+      </svg>
+    ),
+  },
+  {
     id: 'comparar',
     label: 'Comparar',
     icon: (
@@ -39,17 +62,6 @@ const NAV_ITEMS: {id: ActiveTab; label: string; icon: React.ReactNode}[] = [
         <path d="M3 15h18" />
         <path d="M9 3v18" />
         <path d="M15 3v18" />
-      </svg>
-    ),
-  },
-  {
-    id: 'visor',
-    label: 'Lámina',
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="3" y="3" width="18" height="18" rx="2" />
-        <circle cx="8.5" cy="8.5" r="1.5" />
-        <path d="m21 15-5-5L5 21" />
       </svg>
     ),
   },
@@ -65,7 +77,12 @@ const NAV_ITEMS: {id: ActiveTab; label: string; icon: React.ReactNode}[] = [
   },
 ];
 
-export const NavShell: React.FC<NavShellProps> = ({activeTab, onSelect, variant}) => {
+export const NavShell: React.FC<NavShellProps> = ({
+  activeTab,
+  onSelect,
+  variant,
+  openFollowUpsCount = 0,
+}) => {
   return (
     <nav
       className={variant === 'rail' ? 'nav-rail' : 'nav-bar'}
@@ -73,6 +90,7 @@ export const NavShell: React.FC<NavShellProps> = ({activeTab, onSelect, variant}
     >
       {NAV_ITEMS.map((item) => {
         const isActive = activeTab === item.id;
+        const showBadge = item.id === 'seguimiento' && openFollowUpsCount > 0;
         return (
           <button
             key={item.id}
@@ -82,7 +100,14 @@ export const NavShell: React.FC<NavShellProps> = ({activeTab, onSelect, variant}
             onClick={() => onSelect(item.id)}
             aria-current={isActive ? 'page' : undefined}
           >
-            <span className="ico">{item.icon}</span>
+            <span className="ico" style={{position: 'relative'}}>
+              {item.icon}
+              {showBadge && (
+                <span className="nav-badge-count tabular-nums" aria-label={`${openFollowUpsCount} seguimientos abiertos`}>
+                  {openFollowUpsCount > 99 ? '99+' : openFollowUpsCount}
+                </span>
+              )}
+            </span>
             <span>{item.label}</span>
           </button>
         );
