@@ -8,7 +8,14 @@ import type {
   VehicleSystemId,
   VehicleSystemMeta,
 } from '../types/catalog';
-import {isQtyActive, normalizeText, type PrecomputedMaps, stripLeadingZeros} from './searchLogic';
+import {
+  getTokenAlternatives,
+  isQtyActive,
+  normalizePartCode,
+  normalizeText,
+  type PrecomputedMaps,
+  stripLeadingZeros,
+} from './searchLogic';
 
 export const VEHICLE_SYSTEMS: VehicleSystemMeta[] = [
   {
@@ -530,4 +537,303 @@ export function getSharedPartsBreakdown(
   });
 
   return items;
+}
+
+export type HeadToHeadBucket = 'shared' | 'onlyA' | 'onlyB';
+
+export interface HeadToHeadPartItem {
+  groupKey: string;
+  code: string;
+  descEs: string;
+  descEn: string;
+  lpgOnly: boolean;
+  systemId: VehicleSystemId;
+  occA: PartOccurrence | null;
+  occB: PartOccurrence | null;
+}
+
+export interface HeadToHeadSystemStat {
+  system: VehicleSystemMeta;
+  countA: number;
+  countB: number;
+  sharedCount: number;
+  onlyACount: number;
+  onlyBCount: number;
+  pctOfA: number;
+}
+
+export interface HeadToHeadResult {
+  catalogAId: string;
+  catalogBId: string;
+  totalA: number;
+  totalB: number;
+  sharedCount: number;
+  onlyACount: number;
+  onlyBCount: number;
+  pctOfA: number;
+  pctOfUnion: number;
+  bySystem: HeadToHeadSystemStat[];
+  sharedItems: HeadToHeadPartItem[];
+  onlyAItems: HeadToHeadPartItem[];
+  onlyBItems: HeadToHeadPartItem[];
+}
+
+export function computeHeadToHeadComparison(
+  compIndex: ComparisonIndex,
+  catalogAId: string,
+  catalogBId: string,
+): HeadToHeadResult {
+  const mapA = compIndex.allByCatalog.get(catalogAId) || new Map();
+  const mapB = compIndex.allByCatalog.get(catalogBId) || new Map();
+
+  const sharedItems: HeadToHeadPartItem[] = [];
+  const onlyAItems: HeadToHeadPartItem[] = [];
+  const onlyBItems: HeadToHeadPartItem[] = [];
+
+  for (const [key, refA] of mapA.entries()) {
+    const refB = mapB.get(key);
+    if (refB) {
+      sharedItems.push({
+        groupKey: key,
+        code: pickCanonical(refA.code, refB.code),
+        descEs: refA.descEs || refB.descEs || refA.descEn,
+        descEn: refA.descEn || refB.descEn || refA.descEs,
+        lpgOnly: refA.lpgOnly || refB.lpgOnly,
+        systemId: refA.systemId,
+        occA: {entry: refA.entry, plate: refA.plate, catalog: refA.catalog},
+        occB: {entry: refB.entry, plate: refB.plate, catalog: refB.catalog},
+      });
+    } else {
+      onlyAItems.push({
+        groupKey: key,
+        code: refA.code,
+        descEs: refA.descEs || refA.descEn,
+        descEn: refA.descEn || refA.descEs,
+        lpgOnly: refA.lpgOnly,
+        systemId: refA.systemId,
+        occA: {entry: refA.entry, plate: refA.plate, catalog: refA.catalog},
+        occB: null,
+      });
+    }
+  }
+
+  for (const [key, refB] of mapB.entries()) {
+    if (mapA.has(key)) continue;
+    onlyBItems.push({
+      groupKey: key,
+      code: refB.code,
+      descEs: refB.descEs || refB.descEn,
+      descEn: refB.descEn || refB.descEs,
+      lpgOnly: refB.lpgOnly,
+      systemId: refB.systemId,
+      occA: null,
+      occB: {entry: refB.entry, plate: refB.plate, catalog: refB.catalog},
+    });
+  }
+
+  const sortItems = (arr: HeadToHeadPartItem[]) =>
+    arr.sort((a, b) => {
+      if (a.lpgOnly !== b.lpgOnly) return a.lpgOnly ? -1 : 1;
+      return a.code.localeCompare(b.code);
+    });
+  sortItems(sharedItems);
+  sortItems(onlyAItems);
+  sortItems(onlyBItems);
+
+  const sysA = compIndex.byCatalogSystem.get(catalogAId);
+  const sysB = compIndex.byCatalogSystem.get(catalogBId);
+  const bySystem: HeadToHeadSystemStat[] = [];
+
+  for (const sys of VEHICLE_SYSTEMS) {
+    const sA = sysA?.get(sys.id);
+    const sB = sysB?.get(sys.id);
+    const countA = sA ? sA.size : 0;
+    const countB = sB ? sB.size : 0;
+    if (countA === 0 && countB === 0) continue;
+    let shared = 0;
+    if (sA && sB) {
+      const [small, big] = countA <= countB ? [sA, sB] : [sB, sA];
+      for (const k of small.keys()) {
+        if (big.has(k)) shared += 1;
+      }
+    }
+    bySystem.push({
+      system: sys,
+      countA,
+      countB,
+      sharedCount: shared,
+      onlyACount: Math.max(0, countA - shared),
+      onlyBCount: Math.max(0, countB - shared),
+      pctOfA: countA > 0 ? Math.round((shared / countA) * 100) : 0,
+    });
+  }
+
+  bySystem.sort((a, b) => b.sharedCount - a.sharedCount || b.countA - a.countA);
+
+  const totalA = mapA.size;
+  const totalB = mapB.size;
+  const sharedCount = sharedItems.length;
+  const unionCount = totalA + totalB - sharedCount;
+
+  return {
+    catalogAId,
+    catalogBId,
+    totalA,
+    totalB,
+    sharedCount,
+    onlyACount: onlyAItems.length,
+    onlyBCount: onlyBItems.length,
+    pctOfA: totalA > 0 ? Math.round((sharedCount / totalA) * 100) : 0,
+    pctOfUnion: unionCount > 0 ? Math.round((sharedCount / unionCount) * 100) : 0,
+    bySystem,
+    sharedItems,
+    onlyAItems,
+    onlyBItems,
+  };
+}
+
+function matchesPartQuery(
+  code: string,
+  descEs: string,
+  descEn: string,
+  qCode: string,
+  tokenAlts: readonly (readonly string[])[],
+): boolean {
+  if (qCode.length >= 2 && code.includes(qCode)) return true;
+  if (!tokenAlts.length) return false;
+  const hay = normalizeText(`${descEs} ${descEn}`);
+  for (let i = 0; i < tokenAlts.length; i++) {
+    const alts = tokenAlts[i];
+    let hit = false;
+    for (let j = 0; j < alts.length; j++) {
+      if (hay.includes(alts[j])) {
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) return false;
+  }
+  return true;
+}
+
+export function filterHeadToHeadItems(
+  items: HeadToHeadPartItem[],
+  systemFilter: VehicleSystemId | 'ALL',
+  rawQuery: string,
+): HeadToHeadPartItem[] {
+  const trimmed = String(rawQuery || '').trim();
+  const qCode = normalizePartCode(trimmed);
+  const tokens = normalizeText(trimmed)
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 2);
+  const tokenAlts = tokens.map((t) => getTokenAlternatives(t));
+
+  return items.filter((it) => {
+    if (systemFilter !== 'ALL' && it.systemId !== systemFilter) return false;
+    if (!trimmed) return true;
+    return matchesPartQuery(it.code, it.descEs, it.descEn, qCode, tokenAlts);
+  });
+}
+
+export interface CompatibleRankingRow {
+  catalogId: string;
+  catalog: CatalogMeta;
+  baseCount: number;
+  targetCount: number;
+  sharedCount: number;
+  pctOfBase: number;
+}
+
+export function computeCompatibleRanking(
+  compIndex: ComparisonIndex,
+  catalogMap: Map<string, CatalogMeta>,
+  baseCatalogId: string,
+  candidateIds: string[],
+  options: {systemFilter?: VehicleSystemId | 'ALL'; partQuery?: string} = {},
+): CompatibleRankingRow[] {
+  const {systemFilter = 'ALL', partQuery = ''} = options;
+  const getMap = (catId: string): Map<string, SystemPartRef> | undefined =>
+    systemFilter === 'ALL'
+      ? compIndex.allByCatalog.get(catId)
+      : compIndex.byCatalogSystem.get(catId)?.get(systemFilter);
+
+  const rawBaseMap = getMap(baseCatalogId);
+  if (!rawBaseMap || rawBaseMap.size === 0) return [];
+
+  const trimmed = String(partQuery || '').trim();
+  let baseKeys: string[];
+  if (trimmed) {
+    const qCode = normalizePartCode(trimmed);
+    const tokens = normalizeText(trimmed)
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 2);
+    const tokenAlts = tokens.map((t) => getTokenAlternatives(t));
+    baseKeys = [];
+    for (const [k, ref] of rawBaseMap.entries()) {
+      if (matchesPartQuery(ref.code, ref.descEs, ref.descEn, qCode, tokenAlts)) {
+        baseKeys.push(k);
+      }
+    }
+  } else {
+    baseKeys = Array.from(rawBaseMap.keys());
+  }
+
+  const baseCount = baseKeys.length;
+  if (baseCount === 0) return [];
+
+  const rows: CompatibleRankingRow[] = [];
+  for (const candId of candidateIds) {
+    if (candId === baseCatalogId) continue;
+    const cat = catalogMap.get(candId);
+    if (!cat) continue;
+    const targetMap = getMap(candId);
+    const targetCount = targetMap ? targetMap.size : 0;
+    let sharedCount = 0;
+    if (targetMap && targetCount > 0) {
+      for (let i = 0; i < baseKeys.length; i++) {
+        if (targetMap.has(baseKeys[i])) sharedCount += 1;
+      }
+    }
+    if (sharedCount === 0 && trimmed) continue;
+    rows.push({
+      catalogId: candId,
+      catalog: cat,
+      baseCount,
+      targetCount,
+      sharedCount,
+      pctOfBase: Math.round((sharedCount / baseCount) * 100),
+    });
+  }
+
+  rows.sort((a, b) => {
+    if (b.sharedCount !== a.sharedCount) return b.sharedCount - a.sharedCount;
+    if (b.pctOfBase !== a.pctOfBase) return b.pctOfBase - a.pctOfBase;
+    return a.catalog.name.localeCompare(b.catalog.name, 'es');
+  });
+
+  return rows;
+}
+
+export function formatHeadToHeadSummaryText(
+  catA: CatalogMeta,
+  catB: CatalogMeta,
+  bucketLabel: string,
+  systemLabel: string,
+  items: HeadToHeadPartItem[],
+): string {
+  const lines = [
+    `MD CATÁLOGOS · COMPARATIVA ${catA.name} vs ${catB.name}`,
+    `Vista: ${bucketLabel} · Sistema: ${systemLabel} (${items.length} códigos)`,
+    '',
+  ];
+  items.slice(0, 50).forEach((it, idx) => {
+    const locA = it.occA ? `A: Lám.${it.occA.plate.plateNo}${it.occA.entry.figNo ? ` #${it.occA.entry.figNo}` : ''}` : '';
+    const locB = it.occB ? `B: Lám.${it.occB.plate.plateNo}${it.occB.entry.figNo ? ` #${it.occB.entry.figNo}` : ''}` : '';
+    const locs = [locA, locB].filter(Boolean).join(' | ');
+    lines.push(`${idx + 1}. ${it.code} — ${it.descEs}${locs ? ` (${locs})` : ''}`);
+  });
+  if (items.length > 50) {
+    lines.push(`... y ${items.length - 50} códigos más.`);
+  }
+  return lines.join('\n');
 }

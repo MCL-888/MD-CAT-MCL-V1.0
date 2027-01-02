@@ -236,8 +236,24 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => loadFavoriteCatalogIds());
   const [plateSearch, setPlateSearch] = useState<string>('');
   const [onlyLpgPlates, setOnlyLpgPlates] = useState<boolean>(false);
+  const [introViewerIdx, setIntroViewerIdx] = useState<number | null>(null);
+  const [introZoom, setIntroZoom] = useState<number>(1);
 
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+
+  useEffect(() => {
+    setIntroViewerIdx(null);
+    setIntroZoom(1);
+  }, [selectedCatalogId]);
+
+  useEffect(() => {
+    if (introViewerIdx === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIntroViewerIdx(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [introViewerIdx]);
 
   useEffect(() => {
     if (segment !== '2R') {
@@ -474,6 +490,195 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Páginas iniciales originales (1, 2 y 3) antes de las láminas */}
+        {(() => {
+          const introList =
+            activeCatalog.introPages && activeCatalog.introPages.length > 0
+              ? activeCatalog.introPages
+              : activeCatalog.coverPath
+                ? [activeCatalog.coverPath]
+                : [];
+          if (introList.length === 0) return null;
+          const activeIntroPath = introViewerIdx !== null ? introList[introViewerIdx] : null;
+          return (
+            <>
+              {!plateSearch.trim() && !onlyLpgPlates && (
+                <section className="card cyan" style={{padding: '11px 13px', marginBottom: '12px'}} aria-label="Páginas iniciales del catálogo">
+                  <div className="sec-head" style={{marginBottom: '8px'}}>
+                    <div>
+                      <h2 className="sec-title" style={{fontSize: '15px'}}>
+                        Páginas iniciales del catálogo
+                      </h2>
+                      <div style={{fontSize: '11.5px', color: 'var(--muted)'}}>
+                        {introList.length >= 3
+                          ? 'Portada, avisos e información general (Págs. 1, 2 y 3) antes de las láminas.'
+                          : 'Portada original disponible (Pág. 1). Toca para ampliar.'}
+                      </div>
+                    </div>
+                    <span className="badge b-cyan tabular-nums">
+                      {introList.length} {introList.length === 1 ? 'pág.' : 'págs.'}
+                    </span>
+                  </div>
+                  <div className="intro-pages-grid">
+                    {introList.map((imgPath, idx) => (
+                      <button
+                        key={imgPath}
+                        type="button"
+                        className="intro-page-card"
+                        onClick={() => {
+                          setIntroZoom(1);
+                          setIntroViewerIdx(idx);
+                        }}
+                      >
+                        <div className="intro-page-thumb">
+                          <PlateThumbImg
+                            catalogBaseUrl={catalogBaseUrl}
+                            imagePath={imgPath}
+                            alt={`Página ${idx + 1} de ${activeCatalog.name}`}
+                            offlineCachedCount={offlineCachedCount}
+                          />
+                        </div>
+                        <div className="intro-page-footer">
+                          <span className="mono" style={{fontWeight: 800, color: 'var(--primary)'}}>
+                            Página {idx + 1}
+                          </span>
+                          <span style={{color: 'var(--muted)', fontSize: '11px'}}>Ampliar</span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {activeIntroPath !== null && introViewerIdx !== null && (
+                <div
+                  className="modal-backdrop"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={`Página ${introViewerIdx + 1} de ${activeCatalog.name}`}
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setIntroViewerIdx(null);
+                  }}
+                >
+                  <div className="modal-card" style={{maxWidth: '980px'}}>
+                    <div className="sec-head" style={{marginBottom: '10px'}}>
+                      <div style={{minWidth: 0}}>
+                        <h2 className="sec-title">
+                          {activeCatalog.name} · Página {introViewerIdx + 1} de {introList.length}
+                        </h2>
+                        <div style={{fontSize: '12px', color: 'var(--muted)'}}>
+                          Página original del catálogo · Usa el zoom para leer notas, revisiones o avisos
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-sec btn-sm"
+                        onClick={() => setIntroViewerIdx(null)}
+                      >
+                        Cerrar
+                      </button>
+                    </div>
+
+                    <div
+                      style={{
+                        background: '#FFFFFF',
+                        border: '1px solid var(--border)',
+                        borderRadius: '12px',
+                        maxHeight: '66vh',
+                        overflow: 'auto',
+                        padding: '8px',
+                        marginBottom: '10px',
+                        textAlign: 'center',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${Math.round(introZoom * 100)}%`,
+                          minWidth: '100%',
+                          margin: '0 auto',
+                          transition: 'width 160ms ease',
+                        }}
+                      >
+                        <PlateThumbImg
+                          catalogBaseUrl={catalogBaseUrl}
+                          imagePath={activeIntroPath}
+                          alt={`Página ${introViewerIdx + 1} de ${activeCatalog.name}`}
+                          offlineCachedCount={offlineCachedCount}
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap'}}>
+                      <div style={{display: 'flex', gap: '6px', flexWrap: 'wrap'}}>
+                        <button
+                          type="button"
+                          className="btn btn-sec btn-sm"
+                          disabled={introZoom <= 1}
+                          onClick={() => setIntroZoom((z) => Math.max(1, Number((z - 0.5).toFixed(2))))}
+                        >
+                          − Zoom
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sec btn-sm mono"
+                          onClick={() => setIntroZoom((z) => (z > 1 ? 1 : 1.75))}
+                        >
+                          {Math.round(introZoom * 100)}%
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sec btn-sm"
+                          disabled={introZoom >= 2.5}
+                          onClick={() => setIntroZoom((z) => Math.min(2.5, Number((z + 0.5).toFixed(2))))}
+                        >
+                          + Zoom
+                        </button>
+                      </div>
+
+                      <div style={{display: 'flex', gap: '6px', flexWrap: 'wrap'}}>
+                        <button
+                          type="button"
+                          className="btn btn-sec btn-sm"
+                          disabled={introViewerIdx <= 0}
+                          onClick={() => {
+                            setIntroZoom(1);
+                            setIntroViewerIdx((i) => (i !== null && i > 0 ? i - 1 : i));
+                          }}
+                        >
+                          ← Pág. anterior
+                        </button>
+                        {introViewerIdx < introList.length - 1 ? (
+                          <button
+                            type="button"
+                            className="btn btn-pri btn-sm"
+                            onClick={() => {
+                              setIntroZoom(1);
+                              setIntroViewerIdx((i) => (i !== null && i < introList.length - 1 ? i + 1 : i));
+                            }}
+                          >
+                            Pág. siguiente →
+                          </button>
+                        ) : plates.length > 0 ? (
+                          <button
+                            type="button"
+                            className="btn btn-pri btn-sm"
+                            onClick={() => {
+                              setIntroViewerIdx(null);
+                              onOpenPlate(activeCatalog, plates[0]);
+                            }}
+                          >
+                            Ir a Lámina {plates[0].plateNo} →
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          );
+        })()}
 
         {plates.length === 0 ? (
           <div className="card amber">

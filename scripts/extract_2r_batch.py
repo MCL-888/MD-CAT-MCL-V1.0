@@ -804,6 +804,19 @@ def extract_single_pdf(pdf_path_str: str, out_dir_str: str) -> dict[str, Any]:
                 }
             )
 
+    intro_pages: list[str] = []
+    intro_dir = out_dir / "intro" / catalog_id
+    intro_dir.mkdir(parents=True, exist_ok=True)
+    for intro_i in range(min(3, len(doc))):
+        ipg = doc[intro_i]
+        longest = max(ipg.rect.width, ipg.rect.height, 1.0)
+        izoom = min(2.2, max(1.2, 1350.0 / longest))
+        ipix = ipg.get_pixmap(matrix=pymupdf.Matrix(izoom, izoom), alpha=False)
+        iimg = Image.frombytes("RGB", [ipix.width, ipix.height], ipix.samples)
+        iout = intro_dir / f"p{intro_i + 1:02d}.webp"
+        iimg.save(iout, format="WEBP", quality=76, method=4)
+        intro_pages.append(f"intro/{catalog_id}/p{intro_i + 1:02d}.webp")
+
     kits = parse_kit_list_pages(doc, catalog_id)
     doc.close()
 
@@ -825,6 +838,8 @@ def extract_single_pdf(pdf_path_str: str, out_dir_str: str) -> dict[str, Any]:
         del catalog_meta["revision"]
     if cover_rel:
         catalog_meta["coverPath"] = cover_rel
+    if intro_pages:
+        catalog_meta["introPages"] = intro_pages
 
     return {
         "catalog": catalog_meta,

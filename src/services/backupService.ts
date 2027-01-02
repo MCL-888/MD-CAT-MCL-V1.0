@@ -1,9 +1,8 @@
 import {Capacitor} from '@capacitor/core';
 import {Directory, Encoding, Filesystem} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
-import type {AdvisorContact, AppSettings, ClientFollowUp, PlatePin} from '../types/catalog';
+import type {AdvisorContact, AppSettings, PlatePin} from '../types/catalog';
 import {sanitizeAdvisorContact, sanitizeBaseUrl, sanitizeSuiteUrl} from './appSettings';
-import {sanitizeFollowUp} from './followUpLogic';
 import {clampNormalized} from './pinHelpers';
 import {normalizePartCode, safeJsonParse} from './searchLogic';
 
@@ -23,7 +22,6 @@ export interface MdCatalogosBackupV1 {
   favoriteCatalogIds: string[];
   recentSearches: string[];
   platePins: Record<string, PlatePin[]>;
-  followUps: ClientFollowUp[];
 }
 
 export const MAX_BACKUP_FILE_BYTES = 10 * 1024 * 1024; // 10 MB safety cap
@@ -33,7 +31,6 @@ export function buildFieldBackupPayload(params: {
   favoriteCatalogIds: string[];
   recentSearches: string[];
   platePins: Record<string, PlatePin[]>;
-  followUps: ClientFollowUp[];
 }): MdCatalogosBackupV1 {
   // Never include pinHash in exported backups
   return {
@@ -50,7 +47,6 @@ export function buildFieldBackupPayload(params: {
     favoriteCatalogIds: Array.from(new Set(params.favoriteCatalogIds.filter(Boolean))),
     recentSearches: params.recentSearches.slice(0, 8),
     platePins: params.platePins,
-    followUps: params.followUps,
   };
 }
 
@@ -59,9 +55,10 @@ function sanitizePin(raw: unknown): PlatePin | null {
   const obj = raw as Partial<PlatePin>;
   const code = normalizePartCode(String(obj.code || ''));
   if (!code) return null;
-  const color = typeof obj.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(obj.color.trim())
-    ? obj.color.trim()
-    : '#0B5ED7';
+  const color =
+    typeof obj.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(obj.color.trim())
+      ? obj.color.trim()
+      : '#0B5ED7';
   return {
     code,
     figNo: typeof obj.figNo === 'string' ? obj.figNo.trim().slice(0, 24) : '',
@@ -120,12 +117,6 @@ export function validateFieldBackupPayload(rawTextOrObj: string | unknown): MdCa
     }
   }
 
-  const followUps = Array.isArray(obj.followUps)
-    ? obj.followUps
-        .map(sanitizeFollowUp)
-        .filter((f): f is ClientFollowUp => Boolean(f))
-    : [];
-
   return {
     format: 'md_catalogos_backup_v1',
     schemaVersion: 1,
@@ -134,7 +125,6 @@ export function validateFieldBackupPayload(rawTextOrObj: string | unknown): MdCa
     favoriteCatalogIds,
     recentSearches,
     platePins,
-    followUps,
   };
 }
 

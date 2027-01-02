@@ -42,8 +42,6 @@ interface SearchViewProps {
   onOpenOccurrence: (occ: PartOccurrence, group: PartSearchGroup) => void;
   onOpenPlate: (catalog: CatalogMeta, plate: PlateInfo) => void;
   onExportOccurrence: (occ: PartOccurrence, group: PartSearchGroup) => void;
-  onAddToFollowUp?: (occ: PartOccurrence) => void;
-  activeFollowUpLabel?: string;
   onBrowseCatalogs: () => void;
   onSelectQueryCode: (code: string) => void;
   onNotify?: (msg: string) => void;
@@ -107,8 +105,6 @@ export const SearchView: React.FC<SearchViewProps> = ({
   onOpenOccurrence,
   onOpenPlate,
   onExportOccurrence,
-  onAddToFollowUp,
-  activeFollowUpLabel,
   onBrowseCatalogs,
   onSelectQueryCode,
   onNotify,
@@ -859,19 +855,6 @@ export const SearchView: React.FC<SearchViewProps> = ({
                                         >
                                           Ficha HD
                                         </button>
-                                        {onAddToFollowUp && (
-                                          <button
-                                            type="button"
-                                            className="btn btn-sec btn-sm"
-                                            title={activeFollowUpLabel ? `Agregar a ${activeFollowUpLabel}` : 'Agregar a seguimiento de cliente'}
-                                            onClick={() => {
-                                              if (query.trim()) recordSearch(query);
-                                              onAddToFollowUp(occ);
-                                            }}
-                                          >
-                                            + Cliente
-                                          </button>
-                                        )}
                                       </div>
                                     </td>
                                   </tr>
@@ -933,19 +916,6 @@ export const SearchView: React.FC<SearchViewProps> = ({
                                   >
                                     Ficha HD
                                   </button>
-                                  {onAddToFollowUp && (
-                                    <button
-                                      type="button"
-                                      className="btn btn-sec btn-sm"
-                                      title={activeFollowUpLabel ? `Agregar a ${activeFollowUpLabel}` : 'Agregar a seguimiento de cliente'}
-                                      onClick={() => {
-                                        if (query.trim()) recordSearch(query);
-                                        onAddToFollowUp(occ);
-                                      }}
-                                    >
-                                      + Cliente
-                                    </button>
-                                  )}
                                 </div>
                               </div>
                             );

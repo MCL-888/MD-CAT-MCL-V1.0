@@ -14,9 +14,6 @@ const CatalogBrowser = lazy(() =>
 const CompareView = lazy(() =>
   import('./components/CompareView').then((m) => ({default: m.CompareView})),
 );
-const FollowUpView = lazy(() =>
-  import('./components/FollowUpView').then((m) => ({default: m.FollowUpView})),
-);
 const PlateViewer = lazy(() =>
   import('./components/PlateViewer').then((m) => ({default: m.PlateViewer})),
 );
@@ -43,7 +40,6 @@ import {
   checkForRemoteIndexUpdate,
   checkStoragePersisted,
   clearDiagramCache,
-  deleteClientFollowUp,
   fetchAndStoreIndexFromUrl,
   getAllPlatePins,
   getCachedDiagramKeys,
@@ -51,20 +47,11 @@ import {
   getDiagramCacheStats,
   getPlatePins,
   getStoredMasterIndex,
-  listClientFollowUps,
   prefetchAllCatalogAssets,
   requestPersistentStorage,
-  saveAllClientFollowUps,
   saveAllPlatePinsMap,
-  saveClientFollowUp,
   saveMasterIndex,
 } from './services/catalogStore';
-import {
-  createEmptyFollowUp,
-  mergeFollowUpLists,
-  occurrenceToFollowUpItem,
-  upsertItemInFollowUp,
-} from './services/followUpLogic';
 import {
   collectCatalogAssetPaths,
   collectSegmentAssetPaths,
@@ -84,7 +71,6 @@ import type {
   ActiveTab,
   AppSettings,
   CatalogMeta,
-  ClientFollowUp,
   DiagramCacheStats,
   FuelFilter,
   MasterCatalogIndex,
@@ -100,7 +86,6 @@ import type {
 } from './types/catalog';
 
 const MAX_INDEX_IMPORT_BYTES = 25 * 1024 * 1024;
-const ACTIVE_FOLLOWUP_KEY = 'md_catalogos_active_followup_v1';
 
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
@@ -128,16 +113,6 @@ export default function App() {
   });
   const offlineAbortRef = useRef<AbortController | null>(null);
 
-  // Client Follow-Up state (100% offline in IndexedDB)
-  const [followUps, setFollowUps] = useState<ClientFollowUp[]>([]);
-  const [activeFollowUpId, setActiveFollowUpId] = useState<string>(() => {
-    try {
-      return localStorage.getItem(ACTIVE_FOLLOWUP_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
-
   // Search state
   const [query, setQuery] = useState<string>(() => parseCodeFromQueryString(window.location.search));
   const [segment, setSegment] = useState<SegmentFilter>('ALL');
@@ -152,7 +127,7 @@ export default function App() {
   const [selectedCatalogId, setSelectedCatalogId] = useState<string>('');
   const [activePlateId, setActivePlateId] = useState<string>('');
   const [highlightCode, setHighlightCode] = useState<string>('');
-  const [viewerOrigin, setViewerOrigin] = useState<'buscar' | 'catalogos' | 'comparar' | 'seguimiento'>('catalogos');
+  const [viewerOrigin, setViewerOrigin] = useState<'buscar' | 'catalogos' | 'comparar'>('catalogos');
 
   // HD export modal & toast
   const [cardPreview, setCardPreview] = useState<{
@@ -170,7 +145,7 @@ export default function App() {
     cardPreviewOpen: false,
     activeTab: 'buscar' as ActiveTab,
     selectedCatalogId: '',
-    viewerOrigin: 'catalogos' as 'buscar' | 'catalogos' | 'comparar' | 'seguimiento',
+    viewerOrigin: 'catalogos' as 'buscar' | 'catalogos' | 'comparar',
   });
   navStateRef.current = {
     cardPreviewOpen: Boolean(cardPreview),
@@ -190,30 +165,10 @@ export default function App() {
     return () => window.removeEventListener('mdcatalogos:pwaUpdateReady', onUpdateReady);
   }, []);
 
-  // Check persistent storage status & load offline client follow-ups once on mount
+  // Check persistent storage status once on mount
   useEffect(() => {
     void checkStoragePersisted().then((val) => setStoragePersisted(val));
-    void listClientFollowUps().then((list) => {
-      setFollowUps(list);
-      setActiveFollowUpId((prev) => {
-        if (prev && list.some((f) => f.id === prev)) return prev;
-        const firstOpen = list.find((f) => f.status !== 'entregado') || list[0];
-        return firstOpen ? firstOpen.id : '';
-      });
-    });
   }, []);
-
-  useEffect(() => {
-    try {
-      if (activeFollowUpId) {
-        localStorage.setItem(ACTIVE_FOLLOWUP_KEY, activeFollowUpId);
-      } else {
-        localStorage.removeItem(ACTIVE_FOLLOWUP_KEY);
-      }
-    } catch {
-      // ignore
-    }
-  }, [activeFollowUpId]);
 
   // Handle back navigation hierarchy for Capacitor Android hardware back button and PWA history
   const handleBackNavigation = useCallback((): boolean => {
@@ -227,8 +182,6 @@ export default function App() {
         setActiveTab('buscar');
       } else if (st.viewerOrigin === 'comparar') {
         setActiveTab('comparar');
-      } else if (st.viewerOrigin === 'seguimiento') {
-        setActiveTab('seguimiento');
       } else {
         setActiveTab('catalogos');
       }
@@ -450,87 +403,15 @@ export default function App() {
     [index, notify],
   );
 
-  const openFollowUpsCount = useMemo(
-    () => followUps.filter((f) => f.status !== 'entregado').length,
-    [followUps],
-  );
-
-  const activeFollowUp = useMemo(
-    () => followUps.find((f) => f.id === activeFollowUpId) || null,
-    [followUps, activeFollowUpId],
-  );
-
-  const handleSaveFollowUp = useCallback(async (record: ClientFollowUp) => {
-    await saveClientFollowUp(record);
-    setFollowUps((prev) => {
-      const next = [record, ...prev.filter((f) => f.id !== record.id)];
-      return next.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-    });
-  }, []);
-
-  const handleDeleteFollowUp = useCallback(
-    async (id: string) => {
-      await deleteClientFollowUp(id);
-      setFollowUps((prev) => {
-        const next = prev.filter((f) => f.id !== id);
-        if (activeFollowUpId === id) {
-          const fallback = next.find((f) => f.status !== 'entregado') || next[0];
-          setActiveFollowUpId(fallback ? fallback.id : '');
-        }
-        return next;
-      });
-      notify('Seguimiento eliminado.');
-    },
-    [activeFollowUpId, notify],
-  );
-
-  const handleAddOccurrencesToFollowUp = useCallback(
-    async (occurrences: PartOccurrence[]) => {
-      if (!occurrences.length) return;
-      let target =
-        followUps.find((f) => f.id === activeFollowUpId && f.status !== 'entregado') ||
-        followUps.find((f) => f.status !== 'entregado');
-      if (!target) {
-        const dateLabel = new Date().toLocaleDateString('es-MX', {day: '2-digit', month: 'short'});
-        target = createEmptyFollowUp({
-          clientName: `Seguimiento campo · ${dateLabel}`,
-          vehicleModel: occurrences[0].catalog.name,
-        });
-      }
-      let updated = target;
-      for (const occ of occurrences) {
-        updated = upsertItemInFollowUp(updated, occurrenceToFollowUpItem(occ, 1));
-      }
-      await handleSaveFollowUp(updated);
-      setActiveFollowUpId(updated.id);
-      const addedLabel =
-        occurrences.length === 1 ? occurrences[0].entry.code : `${occurrences.length} piezas`;
-      notify(`Agregado ${addedLabel} a "${updated.clientName}" (${updated.items.length} códigos)`);
-    },
-    [followUps, activeFollowUpId, handleSaveFollowUp, notify],
-  );
-
-  const handleAddPartsToFollowUp = useCallback(
-    (entries: PartEntry[], catalog: CatalogMeta, plate: PlateInfo) => {
-      const occs: PartOccurrence[] = entries.map((entry) => ({entry, catalog, plate}));
-      void handleAddOccurrencesToFollowUp(occs);
-    },
-    [handleAddOccurrencesToFollowUp],
-  );
-
   const handleExportFieldBackup = useCallback(
     async (share: boolean) => {
       try {
-        const [platePins, allFollowUps] = await Promise.all([
-          getAllPlatePins(),
-          listClientFollowUps(),
-        ]);
+        const platePins = await getAllPlatePins();
         const payload = buildFieldBackupPayload({
           settings,
           favoriteCatalogIds: loadFavoriteCatalogIds(),
           recentSearches: loadRecentSearches(),
           platePins,
-          followUps: allFollowUps,
         });
         await exportBackupJsonFile(payload, {share, notify});
       } catch (err: any) {
@@ -579,25 +460,15 @@ export default function App() {
           mode === 'merge' ? mergePlatePinsMaps(currentPins, backup.platePins) : backup.platePins;
         await saveAllPlatePinsMap(nextPins, 'replace');
 
-        // Client follow-ups
-        const currentFu = mode === 'merge' ? await listClientFollowUps() : [];
-        const nextFu =
-          mode === 'merge' ? mergeFollowUpLists(currentFu, backup.followUps) : backup.followUps;
-        await saveAllClientFollowUps(nextFu, 'replace');
-        setFollowUps(nextFu);
-        if (nextFu.length > 0 && !nextFu.some((f) => f.id === activeFollowUpId)) {
-          setActiveFollowUpId(nextFu[0].id);
-        }
-
         const verb = mode === 'merge' ? 'Respaldo combinado' : 'Respaldo restaurado';
         notify(
-          `${verb}: ${nextFu.length} clientes, ${Object.keys(nextPins).length} láminas con marcas y ${nextFavs.length} favoritos.`,
+          `${verb}: ${Object.keys(nextPins).length} láminas con marcas y ${nextFavs.length} favoritos.`,
         );
       } catch (err: any) {
         notify(`Respaldo inválido: ${err?.message || 'no se pudo leer'}`);
       }
     },
-    [activeFollowUpId, notify],
+    [notify],
   );
 
   const handleClearDiagramCache = useCallback(async () => {
@@ -832,7 +703,6 @@ export default function App() {
           onSelect={setActiveTab}
           variant="rail"
           hasActivePlate={Boolean(activePlate)}
-          openFollowUpsCount={openFollowUpsCount}
         />
 
         <main ref={contentScrollRef} className="content-scroll">
@@ -902,8 +772,6 @@ export default function App() {
                   onExportOccurrence={(occ, grp) =>
                     void handleExportCard(occ.entry, occ.catalog, occ.plate, grp)
                   }
-                  onAddToFollowUp={(occ) => void handleAddOccurrencesToFollowUp([occ])}
-                  activeFollowUpLabel={activeFollowUp?.clientName}
                   onBrowseCatalogs={() => setActiveTab('catalogos')}
                   onSelectQueryCode={(code) => {
                     setQuery(code);
@@ -970,43 +838,6 @@ export default function App() {
                 </Suspense>
               )}
 
-              {activeTab === 'seguimiento' && (
-                <Suspense
-                  fallback={
-                    <div className="page-container">
-                      <div className="card">
-                        <div className="skeleton" style={{height: '22px', width: '52%', marginBottom: '10px'}} />
-                        <div className="skeleton" style={{height: '200px', width: '100%'}} />
-                      </div>
-                    </div>
-                  }
-                >
-                  <FollowUpView
-                    followUps={followUps}
-                    activeFollowUpId={activeFollowUpId}
-                    advisor={settings.advisor}
-                    onSelectActiveFollowUp={setActiveFollowUpId}
-                    onSaveFollowUp={handleSaveFollowUp}
-                    onDeleteFollowUp={handleDeleteFollowUp}
-                    onOpenPlateByIds={(catId, plId, code) => {
-                      if (maps.plateMap.has(plId)) {
-                        setSelectedCatalogId(catId);
-                        setActivePlateId(plId);
-                        setHighlightCode(code);
-                        setViewerOrigin('seguimiento');
-                        setActiveTab('visor');
-                      } else {
-                        setQuery(code);
-                        setActiveTab('buscar');
-                      }
-                    }}
-                    onExportBackup={handleExportFieldBackup}
-                    onGoSearch={() => setActiveTab('buscar')}
-                    onNotify={notify}
-                  />
-                </Suspense>
-              )}
-
               {activeTab === 'visor' && (
                 <Suspense
                   fallback={
@@ -1039,24 +870,18 @@ export default function App() {
                         void handleExportCard(entry, activeCatalog, activePlate, grp, diagramUrl, currentPins);
                       }
                     }}
-                    onAddPartsToFollowUp={handleAddPartsToFollowUp}
-                    activeFollowUpLabel={activeFollowUp?.clientName}
                     backLabel={
                       viewerOrigin === 'buscar'
                         ? 'Volver a resultados'
                         : viewerOrigin === 'comparar'
                           ? 'Volver a comparar'
-                          : viewerOrigin === 'seguimiento'
-                            ? 'Volver a clientes'
-                            : 'Volver a láminas'
+                          : 'Volver a láminas'
                     }
                     onBackToCatalogs={() => {
                       if (viewerOrigin === 'buscar') {
                         setActiveTab('buscar');
                       } else if (viewerOrigin === 'comparar') {
                         setActiveTab('comparar');
-                      } else if (viewerOrigin === 'seguimiento') {
-                        setActiveTab('seguimiento');
                       } else {
                         if (activeCatalog && !selectedCatalogId) {
                           setSelectedCatalogId(activeCatalog.id);
@@ -1098,7 +923,6 @@ export default function App() {
                     onImportJsonFile={handleImportJsonFile}
                     onClearDiagramCache={handleClearDiagramCache}
                     onLockNow={() => setUnlocked(false)}
-                    followUpCount={followUps.length}
                     onExportFieldBackup={handleExportFieldBackup}
                     onImportFieldBackup={handleImportFieldBackup}
                     notify={notify}
@@ -1115,7 +939,6 @@ export default function App() {
         onSelect={setActiveTab}
         variant="bar"
         hasActivePlate={Boolean(activePlate)}
-        openFollowUpsCount={openFollowUpsCount}
       />
 
       {cardPreview && (

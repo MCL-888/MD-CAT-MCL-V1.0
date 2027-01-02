@@ -1,6 +1,5 @@
 import type {
   CatalogManifest,
-  ClientFollowUp,
   DiagramCacheStats,
   MasterCatalogIndex,
   PlatePin,
@@ -19,8 +18,6 @@ const DB_VERSION = 3;
 const STORE_INDEX = 'indexStore';
 const STORE_DIAGRAMS = 'diagramCache';
 const STORE_PINS = 'platePins';
-const STORE_FOLLOWUPS = 'clientFollowups';
-const FOLLOWUPS_FALLBACK_KEY = 'md_catalogos_followups_fallback_v1';
 const MASTER_KEY = 'master';
 
 interface CachedDiagramRecord {
@@ -109,9 +106,6 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_PINS)) {
         db.createObjectStore(STORE_PINS);
-      }
-      if (!db.objectStoreNames.contains(STORE_FOLLOWUPS)) {
-        db.createObjectStore(STORE_FOLLOWUPS, {keyPath: 'id'});
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -621,90 +615,6 @@ export async function saveAllPlatePinsMap(
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
-}
-
-function readFollowUpsFallback(): ClientFollowUp[] {
-  try {
-    const raw = localStorage.getItem(FOLLOWUPS_FALLBACK_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ClientFollowUp[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeFollowUpsFallback(list: ClientFollowUp[]): void {
-  try {
-    localStorage.setItem(FOLLOWUPS_FALLBACK_KEY, JSON.stringify(list));
-  } catch {
-    // ignore quota errors
-  }
-}
-
-export async function listClientFollowUps(): Promise<ClientFollowUp[]> {
-  try {
-    const db = await openDb();
-    const list = await new Promise<ClientFollowUp[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_FOLLOWUPS, 'readonly');
-      const req = tx.objectStore(STORE_FOLLOWUPS).getAll();
-      req.onsuccess = () => resolve(Array.isArray(req.result) ? (req.result as ClientFollowUp[]) : []);
-      req.onerror = () => reject(req.error);
-    });
-    return list.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-  } catch {
-    return readFollowUpsFallback().sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-  }
-}
-
-export async function saveClientFollowUp(record: ClientFollowUp): Promise<void> {
-  try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_FOLLOWUPS, 'readwrite');
-      tx.objectStore(STORE_FOLLOWUPS).put(record);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch {
-    const prev = readFollowUpsFallback().filter((f) => f.id !== record.id);
-    writeFollowUpsFallback([record, ...prev]);
-  }
-}
-
-export async function deleteClientFollowUp(id: string): Promise<void> {
-  try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_FOLLOWUPS, 'readwrite');
-      tx.objectStore(STORE_FOLLOWUPS).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch {
-    writeFollowUpsFallback(readFollowUpsFallback().filter((f) => f.id !== id));
-  }
-}
-
-export async function saveAllClientFollowUps(
-  list: ClientFollowUp[],
-  mode: 'merge' | 'replace' = 'replace',
-): Promise<void> {
-  try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_FOLLOWUPS, 'readwrite');
-      const store = tx.objectStore(STORE_FOLLOWUPS);
-      if (mode === 'replace') store.clear();
-      for (const item of list) {
-        store.put(item);
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch {
-    writeFollowUpsFallback(list);
-  }
 }
 
 export async function getCachedDiagramKeys(): Promise<Set<string>> {

@@ -48,8 +48,6 @@ interface PlateViewerProps {
   onSelectPlate: (plate: PlateInfo) => void;
   onSelectPartCode: (code: string) => void;
   onExportCard: (entry: PartEntry, diagramUrl: string, pins?: PlatePin[]) => void;
-  onAddPartsToFollowUp?: (entries: PartEntry[], catalog: CatalogMeta, plate: PlateInfo) => void;
-  activeFollowUpLabel?: string;
   backLabel?: string;
   onBackToCatalogs: () => void;
   onCacheUpdated: () => void;
@@ -69,8 +67,6 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
   onSelectPlate,
   onSelectPartCode,
   onExportCard,
-  onAddPartsToFollowUp,
-  activeFollowUpLabel,
   backLabel = 'Volver a catálogos',
   onBackToCatalogs,
   onCacheUpdated,
@@ -940,16 +936,6 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
                 >
                   Copiar lista
                 </button>
-                {onAddPartsToFollowUp && (
-                  <button
-                    type="button"
-                    className="btn btn-sec btn-sm"
-                    onClick={() => onAddPartsToFollowUp(selectedParts, catalog, plate)}
-                    title={activeFollowUpLabel ? `Agregar a ${activeFollowUpLabel}` : 'Agregar a seguimiento de cliente'}
-                  >
-                    + Cliente ({selectedParts.length})
-                  </button>
-                )}
                 {visiblePins.length > 0 && (
                   <button
                     type="button"
@@ -1041,25 +1027,13 @@ export const PlateViewer: React.FC<PlateViewerProps> = ({
             </div>
           </div>
 
-          <div style={{display: 'flex', gap: '6px', flexWrap: 'wrap'}}>
-            {onAddPartsToFollowUp && (
-              <button
-                type="button"
-                className="btn btn-sec btn-sm"
-                onClick={() => onAddPartsToFollowUp([selectedEntry], catalog, plate)}
-                title={activeFollowUpLabel ? `Agregar a ${activeFollowUpLabel}` : 'Agregar a seguimiento de cliente'}
-              >
-                + Cliente
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-pri btn-sm"
-              onClick={() => onExportCard(selectedEntry, imgUrl, pins)}
-            >
-              Generar Ficha HD
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-pri btn-sm"
+            onClick={() => onExportCard(selectedEntry, imgUrl, pins)}
+          >
+            Generar Ficha HD
+          </button>
         </div>
       )}
 

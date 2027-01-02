@@ -1,21 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type {AppSettings, MasterCatalogIndex, PartOccurrence} from '../types/catalog';
+import type {AppSettings, MasterCatalogIndex} from '../types/catalog';
 import {
   buildFieldBackupPayload,
   mergePlatePinsMaps,
   validateFieldBackupPayload,
 } from './backupService';
 import {
-  buildWhatsAppUrl,
-  createEmptyFollowUp,
-  formatFollowUpWhatsAppText,
-  mergeFollowUpLists,
-  occurrenceToFollowUpItem,
-  removeItemFromFollowUp,
-  updateItemQtyInFollowUp,
-  upsertItemInFollowUp,
-} from './followUpLogic';
+  buildComparisonIndex,
+  computeCompatibleRanking,
+  computeHeadToHeadComparison,
+  filterHeadToHeadItems,
+  formatHeadToHeadSummaryText,
+} from './compareLogic';
+import {collectCatalogAssetPaths, collectSingleCatalogAssetPaths} from './offlineHelpers';
 import {
   boundedEditDistance,
   buildLookupMaps,
@@ -23,6 +21,7 @@ import {
   searchCatalogIndex,
   searchMatchingPlates,
   stemToken,
+  validateMasterIndex,
 } from './searchLogic';
 
 const FIELD_SAMPLE_INDEX: MasterCatalogIndex = {
@@ -37,6 +36,11 @@ const FIELD_SAMPLE_INDEX: MasterCatalogIndex = {
       brand: 'Bajaj',
       plateCount: 2,
       partCount: 3,
+      introPages: [
+        'intro/2r_pulsar_ns_200/p01.webp',
+        'intro/2r_pulsar_ns_200/p02.webp',
+        'intro/2r_pulsar_ns_200/p03.webp',
+      ],
       updatedAt: '2027-01-02',
     },
     {
@@ -46,7 +50,8 @@ const FIELD_SAMPLE_INDEX: MasterCatalogIndex = {
       family: 'Boxer',
       brand: 'Bajaj',
       plateCount: 1,
-      partCount: 2,
+      partCount: 3,
+      introPages: ['intro/2r_boxer_bm_150/p01.webp'],
       updatedAt: '2027-01-02',
     },
   ],
@@ -114,6 +119,15 @@ const FIELD_SAMPLE_INDEX: MasterCatalogIndex = {
       qty: {'Cant.': '1'},
     },
     {
+      code: '39128321',
+      catalogId: '2r_pulsar_ns_200',
+      plateId: '2r_pulsar_ns_200::p001',
+      figNo: '9',
+      descEn: 'OIL SEAL',
+      descEs: 'Retén de aceite',
+      qty: {'Cant.': '1'},
+    },
+    {
       code: 'PF131220',
       catalogId: '2r_boxer_bm_150',
       plateId: '2r_boxer_bm_150::p010',
@@ -139,21 +153,16 @@ const FIELD_SAMPLE_INDEX: MasterCatalogIndex = {
 test('search finds part + model combination, compact model alias, workshop slang, and plurals', () => {
   const maps = buildLookupMaps(FIELD_SAMPLE_INDEX);
 
-  // Part + Model name (previously returned 0!)
   const modelRes = searchCatalogIndex(FIELD_SAMPLE_INDEX, maps, 'empaque pulsar 200');
   assert.equal(modelRes.matchMode, 'exact');
-  assert.equal(modelRes.groups.length, 1);
-  assert.equal(modelRes.groups[0].code, 'JL511005');
+  assert.ok(modelRes.groups.some((g) => g.code === 'JL511005'));
 
-  // Compact model alias (ns200) + slang ("cloch")
   const slangRes = searchCatalogIndex(FIELD_SAMPLE_INDEX, maps, 'cloch ns200');
   assert.ok(slangRes.groups.some((g) => g.code === 'JL551401'));
 
-  // LATAM slang ("guaya") matches chicote/cable
   const guayaRes = searchCatalogIndex(FIELD_SAMPLE_INDEX, maps, 'guaya');
   assert.ok(guayaRes.groups.some((g) => g.code === 'JL161009'));
 
-  // Spanish plural stemming ("empaques", "retenes")
   assert.equal(stemToken('empaques'), 'empaque');
   assert.equal(stemToken('retenes'), 'reten');
   const pluralRes = searchCatalogIndex(FIELD_SAMPLE_INDEX, maps, 'retenes boxer');
@@ -170,15 +179,74 @@ test('fuzzy search tolerates typos and system filter + visual plate search narro
   assert.equal(typoRes.matchMode, 'fuzzy');
   assert.equal(typoRes.groups[0]?.code, 'JL511005');
 
-  // System filter: only frenos
   const brakeOnly = searchCatalogIndex(FIELD_SAMPLE_INDEX, maps, '', {system: 'frenos'});
   assert.equal(brakeOnly.groups.length, 2);
   assert.ok(brakeOnly.groups.every((g) => g.occurrences.every((o) => o.plate.id === '2r_boxer_bm_150::p010')));
 
-  // Visual matching plates for "embrague pulsar"
   const plates = searchMatchingPlates(maps, 'embrague pulsar');
   assert.equal(plates.length, 1);
   assert.equal(plates[0].plate.id, '2r_pulsar_ns_200::p002');
+});
+
+test('introPages are validated, sanitized, and included in offline asset collectors', () => {
+  const validated = validateMasterIndex({
+    ...FIELD_SAMPLE_INDEX,
+    catalogs: [
+      {
+        ...FIELD_SAMPLE_INDEX.catalogs[0],
+        introPages: ['intro/2r_pulsar_ns_200/p01.webp', '../evil.webp', 'https://bad.com/x.webp'],
+      },
+    ],
+  });
+  assert.deepEqual(validated.catalogs[0].introPages, ['intro/2r_pulsar_ns_200/p01.webp']);
+
+  const allAssets = collectCatalogAssetPaths(FIELD_SAMPLE_INDEX);
+  assert.ok(allAssets.includes('intro/2r_pulsar_ns_200/p01.webp'));
+  assert.ok(allAssets.includes('intro/2r_pulsar_ns_200/p02.webp'));
+  assert.ok(allAssets.includes('intro/2r_pulsar_ns_200/p03.webp'));
+
+  const singleAssets = collectSingleCatalogAssetPaths(FIELD_SAMPLE_INDEX, '2r_pulsar_ns_200');
+  assert.ok(singleAssets.includes('intro/2r_pulsar_ns_200/p03.webp'));
+});
+
+test('Head-to-Head comparison and Compatible Ranking compute shared, exclusive parts, and part-query ranking', () => {
+  const maps = buildLookupMaps(FIELD_SAMPLE_INDEX);
+  const compIndex = buildComparisonIndex(FIELD_SAMPLE_INDEX, maps, 'ALL');
+
+  const h2h = computeHeadToHeadComparison(compIndex, '2r_pulsar_ns_200', '2r_boxer_bm_150');
+  assert.equal(h2h.totalA, 4);
+  assert.equal(h2h.totalB, 2);
+  assert.equal(h2h.sharedCount, 1);
+  assert.equal(h2h.onlyACount, 3);
+  assert.equal(h2h.onlyBCount, 1);
+  assert.equal(h2h.sharedItems[0].code, '39128321');
+  assert.equal(h2h.onlyBItems[0].code, 'PF131220');
+
+  // Slang filter on Head-to-Head items ("cloch" matches embrague)
+  const filteredOnlyA = filterHeadToHeadItems(h2h.onlyAItems, 'ALL', 'cloch');
+  assert.equal(filteredOnlyA.length, 2);
+
+  const summary = formatHeadToHeadSummaryText(
+    FIELD_SAMPLE_INDEX.catalogs[0],
+    FIELD_SAMPLE_INDEX.catalogs[1],
+    'Compartidas',
+    'Todos',
+    h2h.sharedItems,
+  );
+  assert.match(summary, /39128321/);
+
+  // Ranking with specific part query ("reten" / oil seal)
+  const ranking = computeCompatibleRanking(
+    compIndex,
+    maps.catalogMap,
+    '2r_pulsar_ns_200',
+    ['2r_pulsar_ns_200', '2r_boxer_bm_150'],
+    {partQuery: 'reten'},
+  );
+  assert.equal(ranking.length, 1);
+  assert.equal(ranking[0].catalogId, '2r_boxer_bm_150');
+  assert.equal(ranking[0].sharedCount, 1);
+  assert.equal(ranking[0].pctOfBase, 100);
 });
 
 test('safeJsonParse strips prototype pollution keys', () => {
@@ -187,47 +255,6 @@ test('safeJsonParse strips prototype pollution keys', () => {
   assert.equal(parsed.ok, true);
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
   assert.equal(Object.prototype.hasOwnProperty.call(parsed, '__proto__'), false);
-});
-
-test('follow-up workflow tracks items, formats WhatsApp message with advisor, and merges cleanly', () => {
-  const occ: PartOccurrence = {
-    entry: FIELD_SAMPLE_INDEX.parts[0],
-    catalog: FIELD_SAMPLE_INDEX.catalogs[0],
-    plate: FIELD_SAMPLE_INDEX.plates[0],
-  };
-
-  let fu = createEmptyFollowUp({clientName: 'Taller Norte', clientPhone: '55 1234 5678'});
-  fu = upsertItemInFollowUp(fu, occurrenceToFollowUpItem(occ, 1));
-  fu = upsertItemInFollowUp(fu, occurrenceToFollowUpItem(occ, 2)); // merges qty -> 3
-  assert.equal(fu.items.length, 1);
-  assert.equal(fu.items[0].qty, 3);
-
-  fu = updateItemQtyInFollowUp(fu, 'JL511005', '2r_pulsar_ns_200::p001', 5);
-  assert.equal(fu.items[0].qty, 5);
-
-  const msg = formatFollowUpWhatsAppText(fu, {
-    enabled: true,
-    name: 'Carlos',
-    role: 'Asesor',
-    phone: '55 9999 0000',
-    email: 'carlos@md.mx',
-    branch: 'CDMX',
-  });
-  assert.match(msg, /Taller Norte/);
-  assert.match(msg, /JL511005/);
-  assert.match(msg, /x5/);
-  assert.match(msg, /Carlos/);
-
-  const wa = buildWhatsAppUrl('55 1234 5678', 'Hola');
-  assert.ok(wa.startsWith('https://wa.me/525512345678?text='));
-
-  const newer = {...fu, notes: 'Actualizado', updatedAt: '2027-01-03T10:00:00Z'};
-  const merged = mergeFollowUpLists([fu], [newer]);
-  assert.equal(merged.length, 1);
-  assert.equal(merged[0].notes, 'Actualizado');
-
-  const empty = removeItemFromFollowUp(fu, 'JL511005', '2r_pulsar_ns_200::p001');
-  assert.equal(empty.items.length, 0);
 });
 
 test('field backup never exports pinHash, sanitizes imported pins/URLs, and merges pins safely', () => {
@@ -248,15 +275,13 @@ test('field backup never exports pinHash, sanitizes imported pins/URLs, and merg
     },
   };
 
-  const fu = createEmptyFollowUp({clientName: 'Cliente 1'});
   const payload = buildFieldBackupPayload({
     settings,
     favoriteCatalogIds: ['2r_pulsar_ns_200'],
     recentSearches: ['balata'],
     platePins: {
-      'p1': [{code: 'JL511005', figNo: '2', x: 0.4, y: 0.5, shape: 'arrow', color: '#0B5ED7'}],
+      p1: [{code: 'JL511005', figNo: '2', x: 0.4, y: 0.5, shape: 'arrow', color: '#0B5ED7'}],
     },
-    followUps: [fu],
   });
 
   const serialized = JSON.stringify(payload);
@@ -265,7 +290,6 @@ test('field backup never exports pinHash, sanitizes imported pins/URLs, and merg
 
   const restored = validateFieldBackupPayload(serialized);
   assert.equal(restored.settings.advisor.name, 'Ana');
-  assert.equal(restored.followUps.length, 1);
   assert.equal(restored.platePins.p1.length, 1);
 
   assert.throws(() => validateFieldBackupPayload('{"format":"unknown"}'));

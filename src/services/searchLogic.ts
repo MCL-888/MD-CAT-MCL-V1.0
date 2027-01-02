@@ -292,10 +292,16 @@ export function validateMasterIndex(data: unknown): MasterCatalogIndex {
       (c): c is CatalogMeta =>
         Boolean(c) && (c.segment === '2R' || c.segment === '3R' || c.segment === '4R'),
     )
-    .map((c) => ({
-      ...c,
-      coverPath: c.coverPath ? sanitizeRelativeAssetPath(c.coverPath) || undefined : undefined,
-    }));
+    .map((c) => {
+      const cleanIntro = Array.isArray(c.introPages)
+        ? c.introPages.map((p) => sanitizeRelativeAssetPath(p)).filter(Boolean)
+        : undefined;
+      return {
+        ...c,
+        coverPath: c.coverPath ? sanitizeRelativeAssetPath(c.coverPath) || undefined : undefined,
+        introPages: cleanIntro && cleanIntro.length > 0 ? cleanIntro : undefined,
+      };
+    });
   const allowedCatalogIds = new Set(allowedCatalogs.map((c) => c.id));
   const allowedPlates = obj.plates
     .filter((pl) => allowedCatalogIds.has(pl.catalogId))
@@ -960,7 +966,14 @@ function computeFuzzyOrPartialScore(
 
   // All query tokens matched using fuzzy typo tolerance
   if (totalHits === queryTokens.length && fuzzyHits > 0) {
-    const descBoost = tokenMatchesHay(item.descHay, tokenAlts[0]) ? 4 : 0;
+    const descWords = extractDistinctWords(item.descHay);
+    let descHits = 0;
+    for (let i = 0; i < queryTokens.length; i++) {
+      if (tokenMatchesHay(item.descHay, tokenAlts[i]) || tokenFuzzyMatchesWords(queryTokens[i], descWords)) {
+        descHits += 1;
+      }
+    }
+    const descBoost = descHits > 0 ? 4 + Math.min(4, descHits * 2) : 0;
     return {score: 26 + descBoost - Math.min(6, fuzzyHits * 2), kind: 'fuzzy'};
   }
 

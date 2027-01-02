@@ -1,7 +1,7 @@
 export type Segment = '2R' | '3R' | '4R';
 export type SegmentFilter = 'ALL' | Segment;
 export type FuelFilter = 'ALL' | 'PET' | 'CNG' | 'LPG_ONLY';
-export type ActiveTab = 'buscar' | 'catalogos' | 'comparar' | 'visor' | 'seguimiento' | 'ajustes';
+export type ActiveTab = 'buscar' | 'catalogos' | 'comparar' | 'visor' | 'ajustes';
 
 export type VehicleSystemId =
   | 'glp_gnc'
@@ -25,36 +25,6 @@ export interface VehicleSystemMeta {
   description: string;
 }
 
-export type FollowUpStatus = 'pendiente' | 'cotizado' | 'pedido' | 'entregado';
-
-export interface FollowUpPartItem {
-  code: string;
-  descEs: string;
-  descEn?: string;
-  qty: number;
-  catalogId: string;
-  catalogName: string;
-  segment: Segment;
-  plateId: string;
-  plateNo: string;
-  plateTitle: string;
-  figNo: string;
-  notes?: string;
-}
-
-export interface ClientFollowUp {
-  id: string;
-  clientName: string;
-  clientPhone: string;
-  vehicleModel: string;
-  unitRef: string;
-  status: FollowUpStatus;
-  notes: string;
-  items: FollowUpPartItem[];
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface PlateSearchMatch {
   plate: PlateInfo;
   catalog: CatalogMeta;
@@ -75,6 +45,7 @@ export interface CatalogMeta {
   qtyColumns?: string[];
   sourceFile?: string;
   coverPath?: string;
+  introPages?: string[];
   updatedAt: string;
 }
 

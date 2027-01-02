@@ -9,6 +9,12 @@ export function collectCatalogAssetPaths(index: MasterCatalogIndex): string[] {
   for (const cat of index.catalogs) {
     const p = (cat.coverPath || '').trim();
     if (p) seen.add(p);
+    if (Array.isArray(cat.introPages)) {
+      for (const ip of cat.introPages) {
+        const clean = (ip || '').trim();
+        if (clean) seen.add(clean);
+      }
+    }
   }
   for (const plate of index.plates) {
     const p = (plate.imagePath || '').trim();
@@ -18,7 +24,7 @@ export function collectCatalogAssetPaths(index: MasterCatalogIndex): string[] {
 }
 
 /**
- * Collects all unique cover and plate image paths for a specific set of segments (e.g. ['2R'] or ['3R','4R']).
+ * Collects all unique cover, intro page, and plate image paths for a specific set of segments (e.g. ['2R'] or ['3R','4R']).
  */
 export function collectSegmentAssetPaths(
   index: MasterCatalogIndex,
@@ -32,6 +38,12 @@ export function collectSegmentAssetPaths(
     catIds.add(cat.id);
     const p = (cat.coverPath || '').trim();
     if (p) seen.add(p);
+    if (Array.isArray(cat.introPages)) {
+      for (const ip of cat.introPages) {
+        const clean = (ip || '').trim();
+        if (clean) seen.add(clean);
+      }
+    }
   }
   for (const plate of index.plates) {
     if (!catIds.has(plate.catalogId)) continue;
@@ -42,7 +54,7 @@ export function collectSegmentAssetPaths(
 }
 
 /**
- * Collects all unique cover and plate image paths for a single catalog.
+ * Collects all unique cover, intro page, and plate image paths for a single catalog.
  */
 export function collectSingleCatalogAssetPaths(
   index: MasterCatalogIndex,
@@ -52,6 +64,12 @@ export function collectSingleCatalogAssetPaths(
   const cat = index.catalogs.find((c) => c.id === catalogId);
   if (cat?.coverPath?.trim()) {
     seen.add(cat.coverPath.trim());
+  }
+  if (Array.isArray(cat?.introPages)) {
+    for (const ip of cat.introPages) {
+      const clean = (ip || '').trim();
+      if (clean) seen.add(clean);
+    }
   }
   for (const plate of index.plates) {
     if (plate.catalogId !== catalogId) continue;

@@ -40,7 +40,6 @@ interface SettingsViewProps {
   onImportJsonFile: (file: File, mode: 'merge' | 'replace') => Promise<void>;
   onClearDiagramCache: () => Promise<void>;
   onLockNow: () => void;
-  followUpCount: number;
   onExportFieldBackup: (share: boolean) => Promise<void>;
   onImportFieldBackup: (file: File, mode: 'merge' | 'replace') => Promise<void>;
   notify: (msg: string) => void;
@@ -63,7 +62,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onImportJsonFile,
   onClearDiagramCache,
   onLockNow,
-  followUpCount,
   onExportFieldBackup,
   onImportFieldBackup,
   notify,
@@ -706,11 +704,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Respaldo y Restauración en Campo */}
         <section className="card blue">
           <div className="sec-head">
-            <h2 className="sec-title">Respaldo y Restauración (Campo)</h2>
-            <span className="badge b-info tabular-nums">{followUpCount} {followUpCount === 1 ? 'cliente' : 'clientes'}</span>
+            <h2 className="sec-title">Respaldo y Restauración (JSON)</h2>
+            <span className="badge b-info">Offline</span>
           </div>
           <p style={{fontSize: '12.5px', color: 'var(--muted)', margin: '0 0 10px 0'}}>
-            Exporta en un solo archivo <strong>.json</strong> tus seguimientos de clientes, datos del asesor, marcas en láminas y favoritos para respaldarlos en Drive/WhatsApp o pasarlos a otro celular. Por seguridad, el PIN local nunca se exporta.
+            Exporta en un solo archivo <strong>.json</strong> tus datos del asesor, marcas/pines colocados en láminas, favoritos y ajustes para respaldarlos o pasarlos a otro celular. Por seguridad, el PIN local nunca se exporta.
           </p>
 
           <div style={{display: 'flex', flexDirection: 'column', gap: '8px'}}>
@@ -753,7 +751,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
             <div style={{fontSize: '11px', color: 'var(--muted)'}}>
-              Usa <strong>+ Combinar respaldo</strong> para unir seguimientos de tus compañeros o de otro equipo sin perder los tuyos.
+              Usa <strong>+ Combinar respaldo</strong> para unir marcas en láminas y favoritos de otro equipo sin sobrescribir los tuyos.
             </div>
             <input
               ref={backupFileRef}
